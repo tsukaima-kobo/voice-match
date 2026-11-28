@@ -267,6 +267,11 @@ describe('画面に出す所属の名前', () => {
     expect(affiliation(null, '&BLOOM VTuber Project')).toBe('&BLOOM VTuber Project');
     expect(affiliation(null, '元VEE')).toBe('元VEE');
     expect(affiliation(null, 'Independent')).toBe('個人勢');
+    // 集めた時の調査の名前と組（2026-11-28 の 1772 人で 372 人に入っていた）・言葉の分け方の付いた個人勢・離れた所属
+    for (const k of ['VTuber 10k調査', 'VTuber 10K DJ', 'VTuber 10K CS']) expect(affiliation(null, k)).toBe('');
+    expect(affiliation(null, '日本語個人勢')).toBe('個人勢');
+    expect(affiliation(null, 'HOLOSTARS English 卒業生')).toBe('');
+    expect(affiliation(null, 'VTuber Project 10K')).toBe('VTuber Project 10K');
   });
 
   it('所属区分ID ごとに、いちばん多い書き方にそろえる', () => {

@@ -196,9 +196,10 @@ const notesOf = (s: string) => (s.match(/[（(][^（）()]*[）)]/g) ?? []).join
 
 /**
  * 所属ではない物: 集めた時の分け方（「国際VTuber」「台湾VTuber」などの地域、「インドネシア語・本人公式配信」などの言語と出典、
- * 「VOTUAS公式名簿」などの名簿、「Affiliation unverified」「所属未確認」など）と、調べた時のメモ（「unverified; …」）。
+ * 「VOTUAS公式名簿」などの名簿、「Affiliation unverified」「所属未確認」など、「VTuber 10k調査」「VTuber 10K DJ」などの調査とその組の名前）と、
+ * 調べた時のメモ（「unverified; …」）。
  */
-const NOT_AFFILIATION = /unverified|未確認|vtubers?$|本人公式配信|公式名簿|語圏|affiliation claim/i;
+const NOT_AFFILIATION = /unverified|未確認|vtubers?$|本人公式配信|公式名簿|語圏|affiliation claim|^vtuber\s*10k\b/i;
 
 /** 所属区分のメモが、今の所属と言えないと書いている（録った時の所属・確かめていない・前の所属） */
 const NOT_CURRENT_NOTE = /recording-time|unverified|未確認|旧所属|former|当時/i;
@@ -208,11 +209,12 @@ export function groupLabel(kind: string | null | undefined): string {
   const s = kind ?? '';
   if (NOT_CURRENT_NOTE.test(notesOf(s))) return '';
   const k = stripNote(s);
-  return NOT_AFFILIATION.test(k) ? '' : k;
+  // 「HOLOSTARS English 卒業生」のように、離れた所属と書いてある物も出さない（LEFT は下の現在所属と同じ）
+  return NOT_AFFILIATION.test(k) || LEFT.test(k) ? '' : k;
 }
 
-/** 個人で活動している人（「個人」「個人勢」「Independent」で始まる） */
-const INDEPENDENT = /^(個人|independent\b)/i;
+/** 個人で活動している人（「個人」「個人勢」「Independent」で始まる。集めた時の言葉の分け方が前に付いた「日本語個人勢」も） */
+const INDEPENDENT = /^([^\s・]+語)?(個人|independent\b)/i;
 
 /** 「現在所属」が、所属区分の所属を離れた・活動を終えたと書いている（「預見娛樂を卒業済み」「配信活動終了」など）。所属区分は前の所属なので、どちらも出さない */
 const LEFT = /卒業|graduat|脱退|引退|活動終了/i;
