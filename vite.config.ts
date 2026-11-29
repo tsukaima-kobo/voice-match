@@ -63,12 +63,20 @@ const OG: Record<string, { title: string; description: string }> = {
   'about.html': { title: 'しくみと約束｜voice-match', description: '声をどう測り、どう比べるか。音を送らない・残さない約束。How voice-match measures voices, and our promises.' },
   'measure.html': { title: '声をじっくり測る｜voice-match', description: '決まった文を 20 分ほど読むと、サイトの声と同じ作り方であなたの声の代表値を作ります。音は残しません。Read set texts for about 20 minutes and get your voice’s representative values.' },
 };
+/** ページの公開の住所（.html を付けない。Cloudflare Pages は .html の住所を、付けない住所へ転送する。GitHub Pages も付けずに開ける） */
+const pageUrl = (page: string) => (page === 'index.html' ? SITE_URL : SITE_URL + page.replace(/\.html$/, ''));
+/** 言葉ちがいの住所（日本語・英語・どちらでもない人には日本語） */
+const hreflangs = (url: string): [string, string][] => [
+  ['ja', url],
+  ['en', `${url}?lang=en`],
+  ['x-default', url],
+];
 const ogp = (): Plugin => ({
   name: 'voice-match-ogp',
   transformIndexHtml(html, ctx) {
     const page = ctx.filename.split('/').pop() ?? 'index.html';
     const o = OG[page] ?? OG['index.html']!;
-    const url = page === 'index.html' ? SITE_URL : SITE_URL + page;
+    const url = pageUrl(page);
     const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
     const tags = [
       ['og:type', 'website'],
@@ -84,10 +92,66 @@ const ogp = (): Plugin => ({
     ]
       .map(([k, v]) => `<meta property="${k}" content="${esc(v!)}" />`)
       .concat([`<meta name="twitter:card" content="summary_large_image" />`, `<meta name="twitter:image" content="${esc(`${SITE_URL}og.jpg`)}" />`])
-      .concat(TARGET.production ? [] : ['<meta name="robots" content="noindex, nofollow" />']);
+      .concat(TARGET.production ? [] : ['<meta name="robots" content="noindex, nofollow" />'])
+      // 本番だけ: 正しい住所の印と、言葉ちがいの住所（日本語は ?lang= なし、英語は ?lang=en。public/lang.js が英語の時に canonical を合わせる）
+      .concat(
+        TARGET.production
+          ? [`<link rel="canonical" href="${esc(url)}" />`, ...hreflangs(url).map(([l, h]) => `<link rel="alternate" hreflang="${l}" href="${esc(h)}" />`)]
+          : [],
+      );
     return html.replace('</title>', `</title>\n    ${tags.join('\n    ')}`);
   },
 });
+
+// 検索のための物: robots.txt・sitemap.xml（本番だけ）・404.html。
+// 404.html が無いと、Cloudflare Pages は無い住所にもトップページを 200 で返す（検索には、中身の同じページが無数にあるように見える）。
+// models/ は声真似練習場の AI の部品（大きい）なので、ロボットには読ませない。
+const searchFiles = (): Plugin => ({
+  name: 'voice-match-search-files',
+  apply: 'build',
+  generateBundle() {
+    const robots = ['User-agent: *', 'Disallow: /models/', ...(TARGET.production ? ['', `Sitemap: ${SITE_URL}sitemap.xml`] : [])].join('\n') + '\n';
+    this.emitFile({ type: 'asset', fileName: 'robots.txt', source: robots });
+    if (TARGET.production) {
+      const urls = Object.keys(OG).flatMap((page) => {
+        const alt = hreflangs(pageUrl(page));
+        const links = alt.map(([l, h]) => `    <xhtml:link rel="alternate" hreflang="${l}" href="${xml(h)}"/>`).join('\n');
+        return [pageUrl(page), `${pageUrl(page)}?lang=en`].map((loc) => `  <url>\n    <loc>${xml(loc)}</loc>\n${links}\n  </url>`);
+      });
+      const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${urls.join('\n')}\n</urlset>\n`;
+      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemap });
+    }
+    this.emitFile({ type: 'asset', fileName: '404.html', source: notFoundPage() });
+  },
+});
+const xml = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const notFoundPage = () => `<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>ページが見つかりません｜voice-match</title>
+    <style>
+      :root { color-scheme: light dark; --bg: #f6f5fb; --ink: #1d1a2b; --muted: #625d78; --a: #c2187a; }
+      @media (prefers-color-scheme: dark) { :root { --bg: #13111c; --ink: #ece9f6; --muted: #a8a2c0; --a: #ff6cb5; } }
+      body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: var(--bg); color: var(--ink); font-family: system-ui, sans-serif; line-height: 1.7; }
+      main { padding: 32px 16px; text-align: center; display: grid; gap: 10px; }
+      h1 { margin: 0; font-size: 1.5rem; }
+      p { margin: 0; color: var(--muted); }
+      a { color: var(--a); font-weight: 700; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>ページが見つかりません</h1>
+      <p>Page not found.</p>
+      <p><a href="${xml(SITE_URL)}">voice-match のトップへ / Go to the top page</a></p>
+    </main>
+  </body>
+</html>
+`;
 
 // 照合のモデル（data/model.json）が使えない時（測り方の版が今のサイトと比べられない・形が違う）は、ビルドを止める。
 // 黙って仮のモデルで公開しないため（src/data/load.ts の仮のモデルは、念のためだけ）。手元の開発用のサーバーでは注意だけ出す。
@@ -148,7 +212,7 @@ const voicePack = (): Plugin => ({
 
 export default defineConfig({
   base: './',
-  plugins: [csp(), ogp(), modelCheck(), voicePack(), sizeCheck()],
+  plugins: [csp(), ogp(), searchFiles(), modelCheck(), voicePack(), sizeCheck()],
   worker: { plugins: () => [ortWasmUrl(), sizeCheck()] },
   build: {
     outDir: 'dist',
