@@ -105,6 +105,7 @@ const ogp = (): Plugin => ({
 
 // 検索のための物: robots.txt・sitemap.xml（本番だけ）・404.html。
 // 404.html が無いと、Cloudflare Pages は無い住所にもトップページを 200 で返す（検索には、中身の同じページが無数にあるように見える）。
+// 404.html は 404 で返るので、本番では検索に出さない印（noindex）を付けない（site.yml が、本番に印のあるページがあると止める）。検証用は、ほかのページと同じく付ける。
 // models/ は声真似練習場の AI の部品（大きい）なので、ロボットには読ませない。
 const searchFiles = (): Plugin => ({
   name: 'voice-match-search-files',
@@ -131,8 +132,7 @@ const notFoundPage = () => `<!doctype html>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="robots" content="noindex" />
-    <title>ページが見つかりません｜voice-match</title>
+    ${TARGET.production ? '' : '<meta name="robots" content="noindex, nofollow" />\n    '}<title>ページが見つかりません｜voice-match</title>
     <style>
       :root { color-scheme: light dark; --bg: #f6f5fb; --ink: #1d1a2b; --muted: #625d78; --a: #c2187a; }
       @media (prefers-color-scheme: dark) { :root { --bg: #13111c; --ink: #ece9f6; --muted: #a8a2c0; --a: #ff6cb5; } }
