@@ -9,7 +9,8 @@
 # 取り込みは dots の判定（毎日 5:00）が終わった後の時刻に動かす。「削除」のタブの名前は、運営が測った声・拡張機能で測った声にも当てる（data/generated/removed-names.json。公開しない）。
 # 運営が測った声は、GitHub の Release「voices-data」の operator-voices.json から取ってくる（tools/voices-release.ts が置く。コミットしない）。
 # その測り方の版が今のサイトと違う時は止める（黙って 0 人で公開しない）。
-# 本番のサイトなのに検証用の印（noindex）のあるページができた時・検証用のサイトなのに印の無いページができた時も、公開せずに止める。
+# 本番のサイトなのに検証用の印（noindex, nofollow）のあるページができた時・検証用のサイトなのに印の無いページができた時も、公開せずに止める。
+# 本番でも検索に出さないページ（じっくり測る）の印は noindex だけなので、検証用の印とは見分けられる（vite.config.ts の HIDDEN）。
 name: site
 
 on:
@@ -110,15 +111,15 @@ jobs:
       - run: npm run build
         env:
           VITE_SITE_URL: ${{ vars.VITE_SITE_URL }}
-      - name: 本番のサイトは検証用の印（noindex）が無いか、検証用のサイトは全部のページに印があるかを確かめる
+      - name: 本番のサイトは検証用の印（noindex, nofollow）が無いか、検証用のサイトは全部のページに印があるかを確かめる
         env:
           PRODUCTION: ${{ steps.where.outputs.production }}
         run: |
           pages=$(ls dist/*.html)
-          marked=$(grep -l 'name="robots" content="noindex' $pages || true)
+          marked=$(grep -l 'name="robots" content="noindex, nofollow"' $pages || true)
           if [ "$PRODUCTION" = "true" ]; then
             if [ -n "$marked" ]; then
-              echo "::error::本番のサイト（$GITHUB_REPOSITORY）なのに、検証用の印（noindex）のあるページができました: $(echo $marked)。src/site-config.ts の PRODUCTION と VITE_REPO を確かめてください。公開しません。"
+              echo "::error::本番のサイト（$GITHUB_REPOSITORY）なのに、検証用の印（noindex, nofollow）のあるページができました: $(echo $marked)。src/site-config.ts の PRODUCTION と VITE_REPO を確かめてください。公開しません。"
               exit 1
             fi
             echo "本番のサイトとしてできました（$GITHUB_REPOSITORY）"
@@ -136,9 +137,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PROJECT: ${{ vars.CLOUDFLARE_PROJECT || 'voice-match' }}
         run: |
-          # 念のため: 検証用の印（noindex）のあるサイトは送らない
-          if grep -l 'name="robots" content="noindex' dist/*.html; then
-            echo "::error::検証用の印（noindex）のあるページは、Cloudflare に送りません。"
+          # 念のため: 検証用の印（noindex, nofollow）のあるサイトは送らない
+          if grep -l 'name="robots" content="noindex, nofollow"' dist/*.html; then
+            echo "::error::検証用の印（noindex, nofollow）のあるページは、Cloudflare に送りません。"
             exit 1
           fi
           npx --yes wrangler@4.151.3 pages project create "$PROJECT" --production-branch=main > /dev/null 2>&1 || true

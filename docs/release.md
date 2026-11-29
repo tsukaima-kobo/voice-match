@@ -46,7 +46,7 @@
    置き先は `--repo` で必ず書く（決まった物は無い。`GH_REPO` や手元の gh の設定では決まらない）。書けるのは本番と検証用だけで、最初に「置き先」を出す（`docs/voices-release.md` の 4）。置くとサイトの作り直しが始まるので、終わったら `https://voice-match.pages.dev/` の声の一覧に声が出ているかを確かめる。
 6. Cloudflare → Workers & Pages → voice-match → カスタムドメイン → `voice-match.com` を追加。同じアカウントのドメインなので、DNS は自動で入る。`www.voice-match.com` も使うなら、同じように足す。
 7. 本番のリポジトリの Settings → Pages は使わないので、Source を「なし」のままにする（`docs/registration.md` の 4 の 6 は検証用だけ）。
-8. 本番のサイトなのに検証用の印（検索に出さない `noindex`）のあるページができた時と、検証用のサイトなのに印の無いページができた時は、`site.yml` が公開せずに止める。
+8. 本番のサイトなのに検証用の印（検索に出さない `noindex, nofollow`）のあるページができた時と、検証用のサイトなのに印の無いページができた時は、`site.yml` が公開せずに止める。本番でも検索に出さないページ（今は「じっくり測る」。`vite.config.ts` の `HIDDEN`）は `noindex` だけを付け、サイトマップにも入れない。
 
 ## 3.6 出した後の検証用（tsukaima-kobo/voice-match-dev）
 

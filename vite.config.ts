@@ -63,6 +63,8 @@ const OG: Record<string, { title: string; description: string }> = {
   'about.html': { title: 'しくみと約束｜voice-match', description: '声をどう測り、どう比べるか。音を送らない・残さない約束。How voice-match measures voices, and our promises.' },
   'measure.html': { title: '声をじっくり測る｜voice-match', description: '決まった文を 20 分ほど読むと、サイトの声と同じ作り方であなたの声の代表値を作ります。音は残しません。Read set texts for about 20 minutes and get your voice’s representative values.' },
 };
+/** 本番でも検索に出さないページ（運営 2026-11-29「じっくり測るは今は出さない」）。印は noindex だけにする（検証用の印 noindex, nofollow と分けるため。site.yml が見分ける） */
+const HIDDEN = new Set(['measure.html']);
 /** ページの公開の住所（.html を付けない。Cloudflare Pages は .html の住所を、付けない住所へ転送する。GitHub Pages も付けずに開ける） */
 const pageUrl = (page: string) => (page === 'index.html' ? SITE_URL : SITE_URL + page.replace(/\.html$/, ''));
 /** 言葉ちがいの住所（日本語・英語・どちらでもない人には日本語） */
@@ -93,11 +95,14 @@ const ogp = (): Plugin => ({
       .map(([k, v]) => `<meta property="${k}" content="${esc(v!)}" />`)
       .concat([`<meta name="twitter:card" content="summary_large_image" />`, `<meta name="twitter:image" content="${esc(`${SITE_URL}og.jpg`)}" />`])
       .concat(TARGET.production ? [] : ['<meta name="robots" content="noindex, nofollow" />'])
-      // 本番だけ: 正しい住所の印と、言葉ちがいの住所（日本語は ?lang= なし、英語は ?lang=en。public/lang.js が英語の時に canonical を合わせる）
+      // 本番だけ: 正しい住所の印と、言葉ちがいの住所（日本語は ?lang= なし、英語は ?lang=en。public/lang.js が英語の時に canonical を合わせる）。
+      // 検索に出さないページは、noindex だけ（canonical・hreflang は付けない）
       .concat(
-        TARGET.production
-          ? [`<link rel="canonical" href="${esc(url)}" />`, ...hreflangs(url).map(([l, h]) => `<link rel="alternate" hreflang="${l}" href="${esc(h)}" />`)]
-          : [],
+        !TARGET.production
+          ? []
+          : HIDDEN.has(page)
+            ? ['<meta name="robots" content="noindex" />']
+            : [`<link rel="canonical" href="${esc(url)}" />`, ...hreflangs(url).map(([l, h]) => `<link rel="alternate" hreflang="${l}" href="${esc(h)}" />`)],
       );
     return html.replace('</title>', `</title>\n    ${tags.join('\n    ')}`);
   },
@@ -105,7 +110,7 @@ const ogp = (): Plugin => ({
 
 // 検索のための物: robots.txt・sitemap.xml（本番だけ）・404.html。
 // 404.html が無いと、Cloudflare Pages は無い住所にもトップページを 200 で返す（検索には、中身の同じページが無数にあるように見える）。
-// 404.html は 404 で返るので、本番では検索に出さない印（noindex）を付けない（site.yml が、本番に印のあるページがあると止める）。検証用は、ほかのページと同じく付ける。
+// 404.html は 404 で返るので、本番では検索に出さない印を付けない。検証用は、ほかのページと同じく検証用の印（noindex, nofollow）を付ける。
 // models/ は声真似練習場の AI の部品（大きい）なので、ロボットには読ませない。
 const searchFiles = (): Plugin => ({
   name: 'voice-match-search-files',
@@ -114,7 +119,7 @@ const searchFiles = (): Plugin => ({
     const robots = ['User-agent: *', 'Disallow: /models/', ...(TARGET.production ? ['', `Sitemap: ${SITE_URL}sitemap.xml`] : [])].join('\n') + '\n';
     this.emitFile({ type: 'asset', fileName: 'robots.txt', source: robots });
     if (TARGET.production) {
-      const urls = Object.keys(OG).flatMap((page) => {
+      const urls = Object.keys(OG).filter((page) => !HIDDEN.has(page)).flatMap((page) => {
         const alt = hreflangs(pageUrl(page));
         const links = alt.map(([l, h]) => `    <xhtml:link rel="alternate" hreflang="${l}" href="${xml(h)}"/>`).join('\n');
         return [pageUrl(page), `${pageUrl(page)}?lang=en`].map((loc) => `  <url>\n    <loc>${xml(loc)}</loc>\n${links}\n  </url>`);
