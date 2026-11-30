@@ -34,6 +34,17 @@ describe('声の一覧', () => {
     const g = groupByAffiliation(en);
     expect(g.map((x) => [x.group, x.groupEn])).toEqual([['にじさんじ', 'NIJISANJI'], ['hololive Indonesia 1期生', undefined]]);
   });
+  it('個人勢は、英語のページでは Independent と見出しに出し、Independent でも探せる（日本語でも）', () => {
+    const solo = [...list, e('v-6', '一人目', '個人勢'), e('v-7', '二人目', '個人勢'), e('v-8', '三人目', '個人勢')];
+    expect(filterCatalog(solo, 'independent').map((x) => x.id)).toEqual(['v-6', 'v-7', 'v-8']);
+    expect(filterCatalog(solo, 'Indep').map((x) => x.id)).toEqual(['v-6', 'v-7', 'v-8']);
+    expect(filterCatalog(solo, '個人勢').map((x) => x.id)).toEqual(['v-6', 'v-7', 'v-8']);
+    // 個人勢でない声は Independent で当たらない
+    expect(filterCatalog(list, 'independent')).toEqual([]);
+    const g = groupByAffiliation(solo, 'en');
+    expect(g[0]).toMatchObject({ group: '個人勢', groupEn: 'Independent' });
+    expect(g.filter((x) => x.group !== '個人勢').every((x) => x.groupEn === undefined)).toBe(true);
+  });
   it('大枠で絞る', () => {
     expect(filterCatalog(list, '', maskOf(['singer'])).map((x) => x.id)).toEqual(['v-4', 'v-5']);
     expect(filterCatalog(list, 'ホロ', maskOf(['singer'])).map((x) => x.id)).toEqual(['v-5']);

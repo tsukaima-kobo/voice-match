@@ -26,11 +26,6 @@
             <ul class="chips"><li><span lang="ja">一言から</span><span lang="en">From one phrase</span></li><li><span lang="ja">登録不要</span><span lang="en">No sign-up</span></li><li><span lang="ja">音は送らない・残さない</span><span lang="en">Sound never sent or kept</span></li><li><span lang="ja">声から性別や年齢を判断しない</span><span lang="en">No guessing of gender or age</span></li></ul>
           </div>
 
-          <div class="orb-wrap">
-            <div class="orb" id="orb" aria-hidden="true"></div>
-            <p class="orb-label" id="orb-label" aria-hidden="true"><span lang="ja">聞いています</span><span lang="en">Listening</span></p>
-          </div>
-
           <section class="stage" id="stage" data-state="idle" aria-label="声を測る" data-en-aria-label="Measure your voice">
             <div class="topic">
               <p class="topic-label" id="topic-label">お題</p>
@@ -45,12 +40,6 @@
               <select id="mic-select"><option value="">いつものマイク（端末の設定）</option></select>
               <button type="button" id="mic-find"><span lang="ja">ほかのマイクを選ぶ</span><span lang="en">Choose another mic</span></button>
             </div>
-            <div id="live"></div>
-            <canvas class="wave" id="wave" aria-hidden="true"></canvas>
-            <div class="meter" aria-hidden="true">
-              <div class="track"><div class="fill" id="fill"></div></div>
-              <div class="sec" id="sec"></div>
-            </div>
             <div class="actions">
               <button type="button" class="primary" id="start">話しはじめる</button>
               <button type="button" class="primary" id="done" hidden>話し終えた</button>
@@ -58,7 +47,18 @@
               <button type="button" id="reset" hidden>最初から</button>
             </div>
             <p class="status" id="status" role="status" aria-live="polite">一言からでも測れます。マイクは「話しはじめる」を押した時だけ使います。</p>
+            <div id="live"></div>
+            <canvas class="wave" id="wave" aria-hidden="true"></canvas>
+            <div class="meter" aria-hidden="true">
+              <div class="track"><div class="fill" id="fill"></div></div>
+              <div class="sec" id="sec"></div>
+            </div>
           </section>
+
+          <div class="orb-wrap">
+            <div class="orb" id="orb" aria-hidden="true"></div>
+            <p class="orb-label" id="orb-label" aria-hidden="true"><span lang="ja">聞いています</span><span lang="en">Listening</span></p>
+          </div>
         </section>
 
         <section class="result" id="result" hidden aria-live="polite">
@@ -82,6 +82,7 @@
           </div>
           <ol class="matches" id="matches"></ol>
           <div class="empty-card" id="no-data" hidden><p><span lang="ja">比べる声のデータは、いま準備中です。今はあなたの声の数字だけを出しています。</span><span lang="en">The voices to compare with are still being prepared. For now, only your own numbers are shown.</span></p></div>
+          <div class="empty-card" id="voices-failed" hidden><p><span lang="ja">比べる声のデータを読み込めませんでした。ページを読み直してから、もう一度話してください。今はあなたの声の数字だけを出しています。</span><span lang="en">The voices to compare with could not be loaded. Reload the page, then talk again. For now, only your own numbers are shown.</span> <button type="button" id="voices-reload"><span lang="ja">読み直す</span><span lang="en">Reload</span></button></p></div>
           <p class="empty"><span lang="ja">探している声が無い時は、<a href="./register.html">声を登録する</a>のページで、その声を測って登録できます。</span><span lang="en">Can’t find the voice you are looking for? Measure it and add it on the <a href="./register.html">Add a voice</a> page.</span></p>
           <p class="empty"><span lang="ja">もっと確かに測りたい時は、<a href="./measure.html">じっくり測る</a>（決まった文を 20 分ほど読む）で、あなたの声の代表値を作れます。</span><span lang="en">For a surer result, <a href="./measure.html">measure in depth</a> (read set texts for about 20 minutes) to make your voice’s representative values.</span></p>
 

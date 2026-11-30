@@ -6,7 +6,7 @@
 // 決める時は、同じ音の写し（数字を少し変えた物）を 1 件と数える（1 つの音から何件も送って、多数決を取れないように）。
 // 所属は、書かなかった登録も 1 票と数える（groupVote。1 件だけが書いた所属は出さない）。
 // 声の測り方の版は、そろった登録の中でいちばん古い版（今の版と、比べてよい前の版 MEASURE_COMPATIBLE が混ざることがある）。
-import { CODE_PREFIX, checkSubmission, decodeSubmission, featuresOf, nameKey, type Submission } from '../src/submit/code.ts';
+import { CODE_PREFIX, checkSubmission, decodeSubmission, featuresOf, looseKey, nameKey, removalKeys, type Submission } from '../src/submit/code.ts';
 import { consensus, consensusMembers, withoutCopies } from '../src/submit/consensus.ts';
 
 /** 壁 ③ で使われる登録（src/submit/consensus.ts と同じ物を使う。写しを持たない） */
@@ -49,7 +49,7 @@ export interface UserVoice {
   key: string;
   name: string;
   group?: string;
-  /** 大枠の印: そろった登録の半分以上が選んだ物 */
+  /** 大枠の印: そろった登録の半分以上が選んだ物（無ければ、いちばん多く選ばれた物。majorityKinds） */
   kinds: number;
   link: string;
   used: number;
@@ -60,6 +60,16 @@ export interface UserVoice {
 
 /** unknownDay: タイムスタンプの日付を読めなかった行（1 日の上限は、まとめて 1 日分として数える） */
 export type CountKey = 'rows' | 'pending' | 'judgedNg' | 'unreadable' | 'wall1' | 'ngWord' | 'blocked' | 'unknownDay' | 'overDay' | 'overName' | 'duplicate' | 'accepted';
+
+/**
+ * 回答の表の 1 行目（見出し）を確かめる（A がタイムスタンプ、B が送る内容）。違えば、その説明の文。よければ null。
+ * 別のタブや、列のずれた範囲を読むと、送る内容の無い表として黙って 0 件になるため（docs/registration.md の 1・2）
+ */
+export function responseHeaderProblem(table: readonly (readonly string[])[]): string | null {
+  const [a, b] = (table[0] ?? []).map((v) => v.normalize('NFKC').trim().toLowerCase());
+  if (/^(タイムスタンプ|timestamp)/.test(a ?? '') && /(送る内容|code)/.test(b ?? '')) return null;
+  return '回答の表の 1 行目が、A 列「タイムスタンプ」・B 列「送る内容」になっていません（読んだタブか列が違います。SHEET_RANGE を確かめてください）';
+}
 
 /** 表（シートや CSV）から行を取り出す。送る内容が無い行（見出しなど）は飛ばす */
 export function rowsFromTable(table: readonly (readonly string[])[]): Row[] {
@@ -121,10 +131,39 @@ export function userIdOf(key: string): string {
   return `u-${n.toString(36).padStart(11, '0')}`;
 }
 
+/**
+ * 削除の一覧に当たるか（登録の取り込みだけで使う）。名前の形（removalKeys）のどれかが一覧の名前の形と同じ時のほか、
+ * 一覧の名前全体のゆるい形（looseKey）が 4 文字以上なら、登録の名前のゆるい形に含まれていても当てる（「けしたひと Ch.」「けしたひとー」「けしたひと♪」）。
+ * 含むで見るのは名前全体だけ（「/」「@」で分けた部分や、飾りを外した形は、同じ時だけ）。英字・数字だけの名前は、語の切れ目でだけ当てる
+ * （「Keshita Hito」は「Keshita Hito Ch.」に当て、「Leina」は「Aleinad」に当てない）。同じ名前の見分けと ID は nameKey のまま。
+ */
+export function removalMatcher(names: readonly string[]): (name: string) => boolean {
+  const keys = new Set(names.flatMap(removalKeys));
+  const long = [...new Set(names.map(looseKey))].filter((k) => [...k].length >= 4);
+  const isAscii = (k: string) => /^[a-z0-9]+$/.test(k);
+  const words = new Set(long.filter(isAscii));
+  const inside = long.filter((k) => !isAscii(k));
+  return (name) => {
+    if (removalKeys(name).some((k) => keys.has(k))) return true;
+    const loose = looseKey(name);
+    if (inside.some((k) => loose.includes(k))) return true;
+    if (!words.size) return false;
+    // 英字・数字の語の続き（「Keshita Hito Ch.」→ keshita・keshitahito・keshitahitoch・hito・hitoch・ch）が、一覧の英字の名前と同じか
+    const w = name.normalize('NFKC').toLowerCase().match(/[a-z0-9]+/g) ?? [];
+    for (let i = 0; i < w.length; i++) {
+      let s = '';
+      for (let j = i; j < w.length; j++) if (words.has((s += w[j]!))) return true;
+    }
+    return false;
+  };
+}
+
 export function intake(rows: readonly Row[], o: { model: MatchModel; ngWords: readonly string[]; blocked: readonly string[] }): { accepted: Accepted[]; voices: UserVoice[]; counts: Record<CountKey, number> } {
   const counts = Object.fromEntries((['rows', 'pending', 'judgedNg', 'unreadable', 'wall1', 'ngWord', 'blocked', 'unknownDay', 'overDay', 'overName', 'duplicate', 'accepted'] as CountKey[]).map((k) => [k, 0])) as Record<CountKey, number>;
-  const blocked = new Set(o.blocked.map(nameKey));
+  const isRemoved = removalMatcher(o.blocked);
   const ng = o.ngWords.map(nameKey).filter(Boolean);
+  // 禁止の言葉は、記号をはさんだ書き方（「ば☆か」）でも当てる
+  const ngLoose = o.ngWords.map(looseKey).filter(Boolean);
   const perDay = new Map<string, number>();
   const perName = new Map<string, number>();
   const seen = new Set<string>();
@@ -150,12 +189,13 @@ export function intake(rows: readonly Row[], o: { model: MatchModel; ngWords: re
       continue;
     }
     const key = nameKey(s.n);
-    if (blocked.has(key)) {
+    if (isRemoved(s.n)) {
       counts.blocked++;
       continue;
     }
     const text = nameKey(`${s.n} ${s.g ?? ''}`);
-    if (ng.some((w) => text.includes(w))) {
+    const loose = looseKey(`${s.n} ${s.g ?? ''}`);
+    if (ng.some((w) => text.includes(w)) || ngLoose.some((w) => loose.includes(w))) {
       counts.ngWord++;
       continue;
     }
@@ -179,7 +219,8 @@ export function intake(rows: readonly Row[], o: { model: MatchModel; ngWords: re
     perDay.set(day, (perDay.get(day) ?? 0) + 1);
     perName.set(nk, (perName.get(nk) ?? 0) + 1);
     counts.accepted++;
-    accepted.push({ at: row.at, key, name: s.n.trim(), ...(s.g?.trim() ? { group: s.g.trim() } : {}), kinds: s.k ?? 0, link: s.l.trim(), quality: s.q, version: s.m, features: featuresOf(s) });
+    // リンクは、そろえた形（new URL の href。壁 ① で https:// で始まる住所だけにした）で入れる
+    accepted.push({ at: row.at, key, name: s.n.trim(), ...(s.g?.trim() ? { group: s.g.trim() } : {}), kinds: s.k ?? 0, link: new URL(s.l.trim()).href, quality: s.q, version: s.m, features: featuresOf(s) });
   }
 
   // 壁 ③: 名前ごとに、その名前が初めて来た順で
@@ -206,9 +247,17 @@ export function intake(rows: readonly Row[], o: { model: MatchModel; ngWords: re
   return { accepted, voices, counts };
 }
 
-/** 大枠: 半分以上の登録が選んだ印だけ（1 件だけのいたずらで、ほかの大枠に出ないように） */
+/**
+ * 大枠: 半分以上の登録が選んだ印だけ（1 件だけのいたずらで、ほかの大枠に出ないように）。
+ * 半分に届いた印が無い時（3 件が VTuber・配信者・歌手と別々に選んだ時など）は、いちばん多く選ばれた印（同じ数なら、その全部）。
+ * 大枠の無い声にすると、大枠の絞り込みで一度も出ないため
+ */
 export function majorityKinds(masks: readonly number[]): number {
+  const count = Array.from({ length: 16 }, (_, bit) => masks.filter((m) => (m & (1 << bit)) !== 0).length);
   let out = 0;
-  for (let bit = 0; bit < 16; bit++) if (masks.filter((m) => (m & (1 << bit)) !== 0).length * 2 >= masks.length && masks.length > 0) out |= 1 << bit;
+  for (let bit = 0; bit < 16; bit++) if (count[bit]! * 2 >= masks.length && masks.length > 0) out |= 1 << bit;
+  if (out) return out;
+  const most = Math.max(...count);
+  if (most > 0) for (let bit = 0; bit < 16; bit++) if (count[bit] === most) out |= 1 << bit;
   return out;
 }

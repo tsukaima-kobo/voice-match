@@ -9,11 +9,12 @@ import { openMic, micErrorText, type Mic } from '../voice/listen.ts';
 import { measureAsync } from '../voice/measure-async.ts';
 import { MEASURE_VERSION, type MeasureFail } from '../voice/measure.ts';
 import { createWave } from '../voice/wave.ts';
+import { LONG_WINDOW_SECONDS } from '../voice/combine.ts';
 import { formatFeature, type Features } from '../voice/features.ts';
 import { SESSION_MINUTES, SESSION_SELECT, sessionFile, shuffled, summarize, windowSize, WindowCutter, type SessionWindow } from '../voice/session.ts';
 import { closenessWord, farScale, rank } from '../match/match.ts';
-import { ENTRY_BY_ID, MODEL, PROFILES, voicesReady } from '../data/load.ts';
-import { clearMine, loadMine, saveMine } from '../data/mine.ts';
+import { ENTRY_BY_ID, MODEL, PROFILES, voicesProblem, voicesReady } from '../data/load.ts';
+import { clearMine, hasMine, loadMine, saveMine } from '../data/mine.ts';
 import { groupOf, nameOf } from '../data/names.ts';
 import { micPicker } from './mic-picker.ts';
 import { el, itemRow, renderGroups } from './items.ts';
@@ -68,6 +69,8 @@ let listenToken = 0;
 let cutter: WindowCutter | null = null;
 /** 窓にした秒（止めていた間は数えない） */
 let recorded = 0;
+/** ここまで読んだら自動で終える（秒）。足りずに終えた後の「続ける」では、足りない 30 秒の数だけ先に延ばす */
+let goal = TARGET_SECONDS;
 let windows: SessionWindow[] = [];
 /** 測っている途中の窓の数 */
 let inFlight = 0;
@@ -114,10 +117,11 @@ function show(next: State, msg: Msg, bad = false) {
   statusMsg = msg;
   stage.dataset.state = next;
   statusEl.classList.toggle('bad', bad);
-  btn.start.hidden = !(next === 'idle' || next === 'done');
+  // 代表値ができた後は、上の「読みはじめる」を出さない（最初からは、結果の「最初から測る」で）。
+  // 測れた 30 秒が足りないまま終えた時は、「続ける」で読み足せる。「読みはじめる」も出す（最初からになるので、押したら確かめる）
+  btn.start.hidden = !(next === 'idle' || (next === 'done' && !summary?.median));
   btn.cancel.hidden = next !== 'asking';
   btn.pause.hidden = next !== 'recording';
-  // 測れた 30 秒が足りないまま終えた時も、「続ける」で読み足せる（「読みはじめる」は最初からになる）
   btn.resume.hidden = !(next === 'paused' || (next === 'done' && !summary?.median));
   btn.finish.hidden = !(next === 'recording' || next === 'paused');
   mics.lock(next === 'asking' || next === 'recording' || next === 'measuring');
@@ -144,7 +148,7 @@ function failText(r: MeasureFail): string {
 function tick() {
   drawProgress();
   wave.draw(true);
-  if (recorded >= TARGET_SECONDS) void finish();
+  if (recorded >= goal) void finish();
   else raf = requestAnimationFrame(tick);
 }
 
@@ -181,7 +185,13 @@ async function listen() {
         wave.push(x, m.rate);
         for (const w of cutter.push(x)) measureWindow(w, m.rate);
       },
-      () => pause(M('マイクが外れたので止めました。つなぎ直して「続ける」を押してください。', 'The microphone went away, so this stopped. Plug it back in and press “Continue”.'), true),
+      (e) =>
+        pause(
+          e?.name === 'AudioInterruptedError'
+            ? M('電話などで、音を受けるのが止められました。終わってから「続ける」を押してください。', 'Receiving sound was stopped by something like a phone call. When it is over, press “Continue”.')
+            : M('マイクが外れたので止めました。つなぎ直して「続ける」を押してください。', 'The microphone went away, so this stopped. Plug it back in and press “Continue”.'),
+          true,
+        ),
       mics.get(),
     );
     if (my !== listenToken || state !== 'asking') {
@@ -264,13 +274,17 @@ function drawResult() {
   );
   $('result-actions').hidden = !s.median;
   const mine = loadMine(MEASURE_VERSION);
+  // 前の測り方の数字など、読めない物が残っている時も「外す」で消せるようにする
+  const stale = !mine && hasMine();
   btn.use.hidden = !s.median;
-  btn.unuse.hidden = !mine;
+  btn.unuse.hidden = !mine && !stale;
   $('use-note').textContent = useNote
     ? useNote()
     : mine
       ? t(`声のページの比べる相手に、「あなた（じっくり測った声・${mine.date}）」が入っています（この端末のブラウザーだけ。数字だけ）。声のページでふつうに話すと、何位に出るかが分かります。`, `“You (measured in depth, ${mine.date})” is among the voices on the comparison page (this browser only, numbers only). Talk on that page as usual to see where you come.`)
-      : t('「声のページの相手に入れる」を押すと、この代表値を、声のページの比べる相手に入れます（この端末のブラウザーだけに数字を残します。外すと消えます）。', '“Add to the comparison page” puts these values among the voices on the comparison page (only the numbers are kept, in this browser only, until you remove them).');
+      : stale
+        ? t('前の測り方で測った数字が残っています（声のページでは比べていません）。「声のページの相手から外す」で消せます。', 'Numbers measured the earlier way are still kept (they are not compared on the comparison page). “Remove from the comparison page” deletes them.')
+        : t('「声のページの相手に入れる」を押すと、この代表値を、声のページの比べる相手に入れます（この端末のブラウザーだけに数字を残します。外すと消えます）。', '“Add to the comparison page” puts these values among the voices on the comparison page (only the numbers are kept, in this browser only, until you remove them).');
   const list = $('matches');
   list.replaceChildren();
   if (s.median && PROFILES.length) {
@@ -289,6 +303,9 @@ function drawResult() {
       if (group) li.append(el('div', 'why', group));
       list.append(li);
     }
+  } else if (s.median && voicesProblem === 'load') {
+    // 比べる声を読み込めなかった。読み直すと測った分が消えるので、読み直しは勧めない
+    list.append(el('li', 'match', t('比べる声のデータを読み込めなかったので、近い声は出せません。代表値は「声のページの相手に入れる」で残せます。', 'The voices to compare with could not be loaded, so no close voices can be shown. You can keep these values with “Add to the comparison page”.')));
   }
   const f = s.median;
   if (f) renderGroups($('mine'), (d) => itemRow(d, [{ value: f[d.key] }], el('div', 'value', formatFeature(d.key, f[d.key]))));
@@ -323,6 +340,7 @@ function reset() {
   stopMic();
   windows = [];
   recorded = 0;
+  goal = TARGET_SECONDS;
   summary = null;
   useNote = null;
   cutter = null;
@@ -331,6 +349,8 @@ function reset() {
   result.hidden = true;
 }
 btn.start.addEventListener('click', () => {
+  // 読んだ分があれば消えるので、確かめる（足りずに終えた時の「続ける」と並ぶため）
+  if (windows.length && !confirm(t('ここまで読んだ分を消して、最初から読みはじめますか？', 'Discard what you have read so far and start again from the beginning?'))) return;
   reset();
   void listen();
 });
@@ -342,8 +362,13 @@ btn.again.addEventListener('click', () => {
 btn.cancel.addEventListener('click', cancelAsking);
 btn.pause.addEventListener('click', () => pause());
 btn.resume.addEventListener('click', () => {
-  // 終えた後に読み足す時は、前の結果を隠す（また終えたら作り直す）
-  if (state === 'done') result.hidden = true;
+  // 終えた後に読み足す時は、前の結果を隠す（また終えたら作り直す）。
+  // 20 分を過ぎてから読み足す時も、すぐ終わらないように、足りない 30 秒の数だけ読む（20 分より前なら、今までどおり 20 分まで）
+  if (state === 'done') {
+    result.hidden = true;
+    const missing = Math.max(1, SESSION_SELECT.minWindows - (summary?.used ?? 0));
+    goal = Math.max(TARGET_SECONDS, recorded + missing * LONG_WINDOW_SECONDS);
+  }
   void listen();
 });
 btn.finish.addEventListener('click', () => void finish());

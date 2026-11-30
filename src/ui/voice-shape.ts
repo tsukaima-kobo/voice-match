@@ -386,9 +386,18 @@ export interface ShapeView {
   dispose(): void;
 }
 
-/** canvas に声のかたちを描き続ける（画面に見えない時・ページが隠れた時は止める。動きを減らす設定では止まった絵） */
-export function createShapeView(canvas: HTMLCanvasElement): ShapeView {
+/** 図の読み上げの名前（声紋の WebGL の図と 2D の図で同じ） */
+export function figureLabel(f: Features): string {
+  return `${t('声紋の図。', 'Voiceprint. ')}${SHAPE_LAYERS.flatMap((l) => l.items.filter((i) => !i.key.startsWith('mfcc')).map((i) => `${FEATURE_BY_KEY[i.key].name} ${formatFeature(i.key, f[i.key])}`)).join(t('、', ', '))}`;
+}
+
+/**
+ * canvas に声のかたちを描き続ける（画面に見えない時・ページが隠れた時は止める。動きを減らす設定では止まった絵）。
+ * label: 読み上げの名前を付ける要素（role="img" の箱の中に置く時は、その箱。canvas は読み上げから隠す）
+ */
+export function createShapeView(canvas: HTMLCanvasElement, label: Element = canvas): ShapeView {
   const ctx = canvas.getContext('2d')!;
+  if (label !== canvas) canvas.setAttribute('aria-hidden', 'true');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   let params: ShapeParams | null = null,
     focus: ShapeLayer | null = null,
@@ -428,7 +437,7 @@ export function createShapeView(canvas: HTMLCanvasElement): ShapeView {
   return {
     set(f) {
       params = shapeParams(f);
-      canvas.setAttribute('aria-label', `${t('声のかたちの図。', 'The shape of the voice. ')}${SHAPE_LAYERS.flatMap((l) => l.items.filter((i) => !i.key.startsWith('mfcc')).map((i) => `${FEATURE_BY_KEY[i.key].name} ${formatFeature(i.key, f[i.key])}`)).join(t('、', ', '))}`);
+      label.setAttribute('aria-label', figureLabel(f));
       wake();
     },
     focus(l) {
@@ -461,7 +470,11 @@ export function renderGuide(box: HTMLElement, views: readonly ShapeView[], value
   box.replaceChildren();
   const note = document.createElement('p');
   note.className = 'shape-note';
-  note.setAttribute('aria-live', 'polite');
+  // 読み上げ: 自動の案内（項目を 2.6 秒ごとに替える）の間は読まない。外側の結果（#result）も aria-live なので、off と書いておく。
+  // 名前を押した・重ねた時から、読む（polite）
+  const touring = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  note.setAttribute('aria-live', touring ? 'off' : 'polite');
+  const speak = () => note.setAttribute('aria-live', 'polite');
   const REST = t('名前を押すと、図のその部分が光ります。', 'Press a name to light up that part of the figure.');
   note.textContent = REST;
   let current: string | null = null;
@@ -500,10 +513,13 @@ export function renderGuide(box: HTMLElement, views: readonly ShapeView[], value
         const on = current !== item.key;
         current = on ? item.key : null;
         for (const x of buttons) x.setAttribute('aria-pressed', String(x === b && on));
+        speak();
         pick(on ? item : null, on ? layer.key : null, on);
       });
       b.addEventListener('pointerenter', (e) => {
-        if (e.pointerType === 'mouse' && !current) pick(item, layer.key, false);
+        if (e.pointerType !== 'mouse' || current) return;
+        speak();
+        pick(item, layer.key, false);
       });
       b.addEventListener('pointerleave', (e) => {
         if (e.pointerType === 'mouse' && !current) pick(null, null, false);
@@ -516,7 +532,7 @@ export function renderGuide(box: HTMLElement, views: readonly ShapeView[], value
   box.append(note);
 
   // 案内: 見えている間、項目を順に 1 回だけ光らせる。押す・重ねると止まる。動きを減らす設定ではしない
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!touring) return;
   const all = SHAPE_LAYERS.flatMap((l) => l.items.map((item) => ({ item, layer: l.key })));
   let step = -1,
     timer = 0,

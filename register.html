@@ -58,16 +58,17 @@
             </div>
           </div>
 
+          <div class="actions">
+            <button type="button" class="primary" id="ref-done" hidden>聞かせ終えた</button>
+            <button type="button" id="ref-cancel" hidden>やめる</button>
+            <button type="button" id="ref-change" hidden>ほかの声にする</button>
+          </div>
+          <p class="status" id="ref-status" role="status" aria-live="polite">声の聞かせ方を選んでください。</p>
           <div id="ref-live"></div>
           <canvas class="wave" id="ref-wave" aria-hidden="true"></canvas>
           <div class="meter" aria-hidden="true">
             <div class="track"><div class="fill" id="ref-fill"></div></div>
             <div class="sec" id="ref-sec"></div>
-          </div>
-          <div class="actions">
-            <button type="button" class="primary" id="ref-done" hidden>聞かせ終えた</button>
-            <button type="button" id="ref-cancel" hidden>やめる</button>
-            <button type="button" id="ref-change" hidden>ほかの声にする</button>
           </div>
           <p class="ref-summary" id="ref-summary" hidden></p>
           <p class="hint" id="reg-short" hidden></p>
@@ -106,7 +107,6 @@
               </div>
             </div>
           </details>
-          <p class="status" id="ref-status" role="status" aria-live="polite">声の聞かせ方を選んでください。</p>
         </section>
       </main>
       <footer class="site-foot">

@@ -1,5 +1,6 @@
 // 長い音を 30 秒ずつに分けて測り、項目ごとの中央値で 1 つにまとめる。DOM なし・乱数なし。
-// 声真似の練習のお手本（音声ファイル）と、tools/ のお手本の代表値づくり（medianFeatures）で使う。
+// 声の登録のお手本（音声ファイル）で使う。中央値（medianFeatures）は、じっくり測る（session.ts）・登録の多数決（submit/consensus.ts）・
+// tools/ の代表値づくりでも使う。
 // 音は受け取った配列のまま読むだけで、写しを残さない。
 import { FEATURE_KEYS, roundFeature, type Features } from './features.ts';
 import { measureVoice, quantileOf, type MeasureFail } from './measure.ts';

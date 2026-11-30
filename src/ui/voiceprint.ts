@@ -8,9 +8,9 @@
 //   外の輪  速さ → 粒の数と回る速さ／間の多さ → 輪のすき間／リズムのムラ → 粒の大きさと並びのムラ
 //   大きさ  声の力 → 全体の大きさと隆線の太さ／強弱の幅 → 脈打つ幅
 // 図の読み方で項目を選ぶと、その場所に印と引き出し線を描き、数字を出す（上に重ねた 2D の canvas）。
-// 最初に出る時は、芯から外へ広がる走査の光で描き出す。動きを減らす設定では止まった絵（走査もしない）。
+// 最初に画面に入った時は、芯から外へ広がる走査の光で描き出す。動きを減らす設定では止まった絵（走査もしない）。
 import { FEATURE_BY_KEY, formatFeature, type FeatureKey, type Features } from '../voice/features.ts';
-import { createShapeView, drawShape, levelWord, renderGuide, SHAPE_LAYERS, shapeParams, type ShapeLayer, type ShapeParams, type ShapeView } from './voice-shape.ts';
+import { createShapeView, drawShape, figureLabel, levelWord, renderGuide, shapeParams, type ShapeLayer, type ShapeParams, type ShapeView } from './voice-shape.ts';
 import { t } from '../i18n.ts';
 
 const VERT = `#version 300 es
@@ -27,7 +27,8 @@ uniform vec3 uStar[12];
 uniform vec3 uLow,uMid,uHigh,uGlint;
 uniform int uFocus;
 const float TAU=6.2831853;
-float h1(float n){return fract(sin(n*127.1+311.7)*43758.5453);}
+// sin を使わない hash（外の輪の粒）。sin(大きな数) は GPU ごとに誤差が違い、端末によって粒の並びが変わるので
+float h1(float n){vec2 p=fract(vec2(n)*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
 float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+1.),f.x),f.y);}
 vec3 pal(float x){x=clamp(x,0.,1.);return x<.5?mix(uLow,uMid,x*2.):mix(uMid,uHigh,(x-.5)*2.);}
@@ -191,6 +192,7 @@ void main(){
 
 type RGB = [number, number, number];
 const TAU = Math.PI * 2;
+// JS の h1 は倍精度なので、sin のままでよい（シェーダーの h1 とは別の物。同じ値を出さなくてよい）
 const h1 = (n: number) => {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
   return x - Math.floor(x);
@@ -416,9 +418,12 @@ export function createVoiceprint(box: HTMLElement): Voiceprint | null {
     focusLayer: ShapeLayer | null = null,
     focusItem: FeatureKey | null = null,
     visible = true,
+    // IntersectionObserver が「画面に入っている」と答えた（visible の初めの true は、答える前の仮の値）
+    inView = false,
     raf = 0,
     t0 = 0,
-    revealStart = 0,
+    // 描き出しを始めた時刻（rAF の時刻。まだ始めていなければ -1）。結果は画面の外に出ることが多いので、見えてから始める
+    revealStart = -1,
     pal: VpPalette | null = null,
     // 文脈を失った間の 2D の図
     flat: { view: ShapeView; canvas: HTMLCanvasElement } | null = null,
@@ -443,7 +448,8 @@ export function createVoiceprint(box: HTMLElement): Voiceprint | null {
     if (!t0) t0 = now;
     const still = reduce.matches;
     const t = still ? 0 : (now - t0) / 1000;
-    const reveal = still ? 1 : Math.min(1, (now - revealStart) / 2400);
+    if (revealStart < 0 && inView) revealStart = now;
+    const reveal = still ? 1 : revealStart < 0 ? 0 : Math.min(1, (now - revealStart) / 2400);
     const d = Math.min(1.75, window.devicePixelRatio || 1);
     const W = Math.max(1, Math.round(box.clientWidth * d));
     if (over.width !== W || over.height !== W) over.width = over.height = W;
@@ -470,7 +476,7 @@ export function createVoiceprint(box: HTMLElement): Voiceprint | null {
     c.className = 'shape-canvas';
     canvas.style.display = over.style.display = 'none';
     box.append(c);
-    flat = { view: createShapeView(c), canvas: c };
+    flat = { view: createShapeView(c, box), canvas: c };
     if (feats) flat.view.set(feats);
     flat.view.focus(focusLayer, focusItem);
   }
@@ -644,7 +650,7 @@ export function createVoiceprint(box: HTMLElement): Voiceprint | null {
   }
 
   const io = new IntersectionObserver((es) => {
-    visible = es.some((e) => e.isIntersecting);
+    visible = inView = es.some((e) => e.isIntersecting);
     wake();
   });
   io.observe(box);
@@ -658,10 +664,10 @@ export function createVoiceprint(box: HTMLElement): Voiceprint | null {
       params = shapeParams(f);
       feats = f;
       if (first) {
-        revealStart = performance.now();
+        revealStart = -1;
         t0 = 0;
       }
-      box.setAttribute('aria-label', `${t('声紋の図。', 'Voiceprint. ')}${SHAPE_LAYERS.flatMap((l) => l.items.filter((i) => !i.key.startsWith('mfcc')).map((i) => `${FEATURE_BY_KEY[i.key].name} ${formatFeature(i.key, f[i.key])}`)).join(t('、', ', '))}`);
+      box.setAttribute('aria-label', figureLabel(f));
       flat?.view.set(f);
       // 文脈を失ったまま、まだ待っている間に数字が来た時も、待ち終えたら 2D の図にする
       if (renderer.lost && !flat && !flatTimer) flatTimer = window.setTimeout(toFlat, FLAT_AFTER_MS);
@@ -752,10 +758,11 @@ export function mountShapes(box: HTMLElement, guide: HTMLElement, entries: reado
       const vp = createVoiceprint(stage);
       if (vp) views.push(vp);
       else {
+        // WebGL2 が無い時は 2D の図。読み上げの名前は箱（role="img"）に付ける（中の canvas の名前は読まれない）
         const c = document.createElement('canvas');
         c.className = 'shape-canvas';
         stage.append(c);
-        views.push(createShapeView(c));
+        views.push(createShapeView(c, stage));
       }
     }
     m = { views, caps };

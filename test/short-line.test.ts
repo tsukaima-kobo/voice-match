@@ -2,7 +2,7 @@
 // 音は合成音（録音なし）。
 import { describe, expect, it } from 'vitest';
 import { CONTOUR_STEP, measureVoice, type Contour } from '../src/voice/measure.ts';
-import { FEATURE_KEYS, forLength, LONG_SECONDS, needOf, ONE_LINE_SECONDS, type Features } from '../src/voice/features.ts';
+import { F4_SECONDS, FEATURE_KEYS, forLength, LONG_SECONDS, needOf, ONE_LINE_SECONDS, type Features } from '../src/voice/features.ts';
 import { certaintyOf, combineTakes } from '../src/voice/takes.ts';
 import { queryKind } from '../src/match/match.ts';
 import { align, compareLines, lineScore } from '../src/mimic/line.ts';
@@ -53,6 +53,23 @@ describe('一言から測る', () => {
     expect(f.rate).toBeNull();
     expect(needOf('pitch')).toBe(ONE_LINE_SECONDS);
     expect(needOf('pauseShare')).toBe(LONG_SECONDS);
+  });
+  it('f4 は声 0.5 秒から（measure は F4 の取れた声の枠が 50 = 声 0.5 秒ある時だけ出す。録っている間の札は F4_SECONDS）。測れた f4 は、その回の長さで落とさない', () => {
+    expect(F4_SECONDS).toBe(0.5);
+    expect(needOf('f4')).toBe(ONE_LINE_SECONDS);
+    const four = (seconds: number, f0: number) =>
+      concat(silence(R, 0.4), vowel({ rate: R, seconds, f0, jitter: 0.006, shimmer: 0.03, breath: 0.02, formants: [[700, 90], [1200, 110], [2600, 160], [3600, 200]], envelope: (t) => Math.min(1, t / 0.05, (seconds - t) / 0.05) }), silence(R, 0.4));
+    let seen = 0;
+    for (const f0 of [120, 220]) {
+      for (const s of [0.45, 0.5, 0.6, 1]) {
+        const m = ok(four(s, f0));
+        if (m.info.voicedSeconds < F4_SECONDS) expect(m.features.f4, `${f0} Hz ${s} s`).toBeNull();
+        if (m.features.f4 === null) continue;
+        seen++;
+        expect(forLength(m.features, m.info.voicedSeconds).f4, `${f0} Hz ${s} s`).toBe(m.features.f4);
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
   });
 });
 

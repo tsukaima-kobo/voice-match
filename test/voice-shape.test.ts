@@ -1,6 +1,7 @@
 // 声のかたち（src/ui/voice-shape.ts）の、数字から図の値への写し方と、図の読み方の言葉。描く所は画面で確かめる。
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { levelWord, renderGuide, SHAPE_LAYERS, shapeParams, type ShapeView } from '../src/ui/voice-shape.ts';
+import { createShapeView, levelWord, renderGuide, SHAPE_LAYERS, shapeParams, type ShapeView } from '../src/ui/voice-shape.ts';
+import { mountShapes } from '../src/ui/voiceprint.ts';
 import { setLang } from '../src/i18n.ts';
 import { FEATURE_BY_KEY, FEATURE_KEYS, type Features } from '../src/voice/features.ts';
 
@@ -123,5 +124,103 @@ describe('図の読み方の案内', () => {
     chips[3]!.fire('click');
     expect(focus.at(-1)).toEqual(['shape', 'pitchMotion']);
     expect(chips[3]!.attrs.get('aria-pressed')).toBe('true');
+  });
+
+  /** 案内を出して、見張り（画面に入ったか）を返す */
+  function guide(reduce: boolean) {
+    vi.useFakeTimers();
+    let seen: (es: { isIntersecting: boolean }[]) => void = () => {};
+    vi.stubGlobal('window', globalThis);
+    vi.stubGlobal('document', { createElement: () => new FakeEl() });
+    vi.stubGlobal('matchMedia', () => ({ matches: reduce }));
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(f: typeof seen) {
+          seen = f;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const view: ShapeView = { set() {}, focus() {}, dispose() {} };
+    const box = new FakeEl();
+    renderGuide(box as unknown as HTMLElement, [view], [{ who: 'あなた', f: none }]);
+    const note = box.all().find((e) => e.className === 'shape-note')!;
+    const chips = box.all().filter((e) => e.className === 'shape-chip');
+    return { box, note, chips, seen: (v: boolean) => seen([{ isIntersecting: v }]) };
+  }
+  it('自動の案内が替える説明は読み上げない（aria-live="off"）。名前を押すと、読む', () => {
+    const { note, chips, seen } = guide(false);
+    expect(note.attrs.get('aria-live')).toBe('off');
+    seen(true);
+    vi.advanceTimersByTime(2600 * 4);
+    // 案内は進んでいる（説明が替わった）が、読まないまま
+    expect(note.kids.length).toBeGreaterThan(0);
+    expect(note.attrs.get('aria-live')).toBe('off');
+    chips[5]!.fire('click');
+    expect(note.attrs.get('aria-live')).toBe('polite');
+  });
+  it('マウスを重ねた時も、読む（指で触れただけでは替えない）', () => {
+    const { note, chips } = guide(false);
+    chips[0]!.fire('pointerenter', { pointerType: 'touch' });
+    expect(note.attrs.get('aria-live')).toBe('off');
+    chips[0]!.fire('pointerenter', { pointerType: 'mouse' });
+    expect(note.attrs.get('aria-live')).toBe('polite');
+  });
+  it('動きを減らす設定（自動の案内なし）では、初めから読む', () => {
+    const { note } = guide(true);
+    expect(note.attrs.get('aria-live')).toBe('polite');
+  });
+});
+
+/* ---- 2D の図（WebGL2 が無い時）の、読み上げの名前 ---- */
+class FakeCanvasEl extends FakeEl {
+  getContext(kind: string) {
+    return kind === 'webgl2' ? null : {};
+  }
+}
+describe('2D の図の読み上げの名前', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  function stubPage() {
+    const off = { addEventListener() {}, removeEventListener() {} };
+    class Obs {
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('window', globalThis);
+    vi.stubGlobal('document', { createElement: (tag: string) => (tag === 'canvas' ? new FakeCanvasEl() : new FakeEl()), ...off });
+    vi.stubGlobal('matchMedia', () => ({ matches: true, ...off }));
+    vi.stubGlobal('IntersectionObserver', Obs);
+    vi.stubGlobal('ResizeObserver', Obs);
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+  }
+  it('名前を付ける要素を渡すと、そこに名前を付け、canvas は読み上げから隠す', () => {
+    stubPage();
+    const stage = new FakeEl();
+    const c = new FakeCanvasEl();
+    createShapeView(c as unknown as HTMLCanvasElement, stage as unknown as Element).set(none);
+    expect(stage.attrs.get('aria-label')).toMatch(/^声紋の図。/);
+    expect(c.attrs.get('aria-hidden')).toBe('true');
+    expect(c.attrs.has('aria-label')).toBe(false);
+    // 渡さなければ、今までどおり canvas に
+    const c2 = new FakeCanvasEl();
+    createShapeView(c2 as unknown as HTMLCanvasElement).set(none);
+    expect(c2.attrs.get('aria-label')).toMatch(/^声紋の図。/);
+    expect(c2.attrs.has('aria-hidden')).toBe(false);
+  });
+  it('WebGL2 が無い時も、図の箱（role="img"）に名前が付く', () => {
+    stubPage();
+    const box = new FakeEl(),
+      guide = new FakeEl();
+    mountShapes(box as unknown as HTMLElement, guide as unknown as HTMLElement, [{ who: 'あなた', f: none }]);
+    const stage = box.all().find((e) => e.className === 'vp-stage')!;
+    expect(stage.attrs.get('role')).toBe('img');
+    expect(stage.attrs.get('aria-label')).toMatch(/^声紋の図。/);
+    const c = stage.kids.find((e) => e.className === 'shape-canvas')!;
+    expect(c.attrs.get('aria-hidden')).toBe('true');
   });
 });

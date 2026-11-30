@@ -48,7 +48,11 @@ export function micPicker(parts: { box: HTMLElement; select: HTMLSelectElement; 
   for (const p of parts) p.box.hidden = !supported;
 
   function draw(): void {
-    if (chosen && !mics.some((m) => m.id === chosen) && mics.length) chosen = '';
+    // 一覧が見えていて、そこに無い時は外し、覚えた物も消す（ほかのページで、名前の見えないまま、もう無いマイクを使わないように）
+    if (chosen && !mics.some((m) => m.id === chosen) && mics.length) {
+      chosen = '';
+      save('');
+    }
     // 一覧が見えない間は、覚えたマイクを名前なしで出す
     const unseen = !!chosen && !mics.length;
     for (const p of parts) {

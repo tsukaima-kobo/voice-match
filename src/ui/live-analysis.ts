@@ -9,7 +9,7 @@
 //   数字: 声の高さ（中央値。Hz と音名）・抑揚（10〜90 %、半音）・明るさ（300 Hz〜4 kHz の重心）・大きさ（dBFS）・声の秒数。
 //   測れる項目: 声の秒数が、項目ごとに要る長さ（features.ts の needOf）に届くと光る。
 // 音は持たない（直近 128 ms だけを、計算のために持つ）。話し終えた後は、45 項目が順に光る「計算中」の演出（その間に Worker が測る）。
-import { FEATURE_KEYS, FEATURES, FEW_SECONDS, GROUP_NAMES, LONG_SECONDS, needOf, ONE_LINE_SECONDS, type FeatureGroup } from '../voice/features.ts';
+import { F4_SECONDS, FEATURE_KEYS, FEATURES, FEW_SECONDS, GROUP_NAMES, LONG_SECONDS, needOf, ONE_LINE_SECONDS, type FeatureGroup } from '../voice/features.ts';
 import { onLang, t } from '../i18n.ts';
 import { NOW_LEN, pitchNow } from '../voice/measure.ts';
 
@@ -153,7 +153,8 @@ export function createLiveAnalysis(box: HTMLElement): LiveAnalysis {
       const c = el('span', 'live-chip');
       labels.push(() => (c.textContent = d.name));
       row.append(c);
-      chips.push({ el: c, need: needOf(d.key) });
+      // f4 は声 0.5 秒から測れる（照合の needOf は一言のまま）
+      chips.push({ el: c, need: d.key === 'f4' ? F4_SECONDS : needOf(d.key) });
     }
     items.append(row);
   }

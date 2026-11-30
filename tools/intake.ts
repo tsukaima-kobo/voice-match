@@ -3,7 +3,7 @@
 // 登録の元はスプレッドシートだけに置く（運営だけが見られる）。ここで作る物はリポジトリに入れず（.gitignore）、
 // サイトを作る時だけ使う（GitHub Actions の build。公開ページには、出すと決まった声の名前・リンク・数字だけが載る）。
 // 使い方:
-//   node tools/intake.ts --sheet            GitHub Actions から（環境変数 GOOGLE_SA_KEY・SHEET_ID、任意で SHEET_RANGE・BLOCK_RANGE・NG_RANGE）
+//   node tools/intake.ts --sheet            GitHub Actions から（環境変数 GOOGLE_SA_KEY・SHEET_ID、任意で SHEET_RANGE（既定 'フォームの回答 1'!A:D）・BLOCK_RANGE・NG_RANGE）
 //   node tools/intake.ts --csv 回答.csv     手で書き出した CSV から（運営の手元で試す時）
 // 書く物: data/generated/user-catalog.json・user-profiles.json（壁 ③ を通った声。測り方の版は、使った登録の中でいちばん古い版）、
 //   removed-names.json（「削除」のタブの名前。サイトを作る時に、運営が測った声・拡張機能で測った声にも当てる。src/data/sources.ts。
@@ -20,7 +20,7 @@ import type { MatchModel } from '../src/match/match.ts';
 import { modelProblem } from '../src/data/model-file.ts';
 import { oldestVersion } from './versions.ts';
 import type { Catalog, ProfileList } from '../src/data/types.ts';
-import { intake, INTAKE, rowsFromTable } from './intake-lib.ts';
+import { intake, INTAKE, responseHeaderProblem, rowsFromTable } from './intake-lib.ts';
 import { parseCsv } from './csv.ts';
 import { openSheet } from './sheets.ts';
 import { idsOf } from '../src/data/kinds.ts';
@@ -47,13 +47,21 @@ if (args[0] === '--csv' && args[1]) {
   if (!args.includes('--block')) console.log('注意: 削除の一覧（--block）を渡していないので、削除のお願いがあった名前も除いていません。');
 } else if (args[0] === '--sheet') {
   const { GOOGLE_SA_KEY, SHEET_ID, SHEET_RANGE, BLOCK_RANGE, NG_RANGE } = process.env;
+  // 片方だけある時は止める（鍵を入れた後で片方を消した・名前を変えた時に、黙って登録の声 0 人・削除の一覧なしで公開しないため）
+  if (!GOOGLE_SA_KEY !== !SHEET_ID) {
+    console.error(`::error::${GOOGLE_SA_KEY ? 'SHEET_ID' : 'GOOGLE_SA_KEY'} がありません（GOOGLE_SA_KEY と SHEET_ID は両方入れてください）。止めました（今日は公開しません）。`);
+    process.exit(1);
+  }
   if (!GOOGLE_SA_KEY || !SHEET_ID) {
     console.log('GOOGLE_SA_KEY と SHEET_ID がまだ設定されていません。登録の声は入れずにサイトを作ります。');
     process.exit(0);
   }
   try {
     const sheet = await openSheet(GOOGLE_SA_KEY, SHEET_ID);
-    table = await sheet.read(SHEET_RANGE || 'A:D');
+    // 範囲にタブの名前を書く（書かないと、いちばん左のタブを読む。タブを並べ替えると、黙って回答 0 件になる）
+    table = await sheet.read(SHEET_RANGE || "'フォームの回答 1'!A:D");
+    const header = responseHeaderProblem(table);
+    if (header) throw new Error(header);
     blocked = firstColumn(await sheet.read(BLOCK_RANGE || '削除!A:A'), '名前');
     ngWords = firstColumn(await sheet.read(NG_RANGE || '禁止の言葉!A:A'), '言葉');
   } catch (e) {

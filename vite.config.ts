@@ -15,12 +15,16 @@ const CSP = ["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsaf
 // （'wasm-unsafe-eval'。WASM を組み立てるだけで、文字の eval は許さない）。外のサイトへは、ここでも読みに行かない・送らない。
 const CSP_MIMIC = CSP.replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'").replace("connect-src 'none'", "connect-src 'self'");
 
+// CSP は meta charset のすぐ後に入れる（「<meta charset="UTF-8">」のような書き方でもよい）。
+// meta charset が無くて入れられないページがあれば、ビルドを止める（CSP の無いページを黙って出さない。site.yml も全部のページを確かめる）。
+const META_CHARSET = /<meta\s+charset=["']?utf-8["']?\s*\/?>/i;
 const csp = (): Plugin => ({
   name: 'voice-match-csp',
   apply: 'build',
   transformIndexHtml: (html, ctx) => {
     const page = ctx.filename.split('/').pop();
-    return html.replace('<meta charset="utf-8" />', `<meta charset="utf-8" />\n    <meta http-equiv="Content-Security-Policy" content="${page === 'mimic.html' ? CSP_MIMIC : CSP}" />`);
+    if (!META_CHARSET.test(html)) throw new Error(`${page} に <meta charset="utf-8" /> が無いので、CSP を入れられません。HTML の head に足してください。`);
+    return html.replace(META_CHARSET, (tag) => `${tag}\n    <meta http-equiv="Content-Security-Policy" content="${page === 'mimic.html' ? CSP_MIMIC : CSP}" />`);
   },
 });
 
@@ -56,7 +60,7 @@ const SITE_URL = TARGET.url.replace(/\/?$/, '/');
 // どちらのサイトを作るかを、ビルドの記録に出す（.github/workflows/site.yml が、本番のリポジトリで検証用を作っていないかも確かめる）
 console.log(`サイト: ${TARGET.production ? '本番' : '検証用（検索に出さない）'}・${SITE_URL}（VITE_REPO=${process.env.VITE_REPO || 'なし'}）`);
 const OG: Record<string, { title: string; description: string }> = {
-  'index.html': { title: 'voice-match｜あなたの声は誰に近い？', description: '一言話すと、声を 45 項目で測って、近い声と、あなただけの声紋を出します。登録不要・音は送らない。Say a phrase and see whose voice is closest to yours, plus your own voiceprint.' },
+  'index.html': { title: 'voice-match｜あなたの声は誰に近い？', description: '一言から声を測り、話すほど最大 45 項目で比べて、近い声と、あなただけの声紋を出します。登録不要・音は送らない。Say a phrase and see whose voice is closest to yours, plus your own voiceprint.' },
   'mimic.html': { title: '声真似練習場｜voice-match', description: 'マイクでお手本を録って、何回でも聞き直して、真似して点数を競う。逆再生チャレンジも。配信・コラボ向け。Record a model, imitate it and compete for points, reversed-speech challenge included.' },
   'register.html': { title: '声を登録する｜voice-match', description: 'アニメ・ゲームのキャラや配信者など、公開されている声を、ログインなしで登録できます。音は送りません。Add a public voice with no login; no sound is sent.' },
   'voices.html': { title: '声の一覧｜voice-match', description: 'このサイトで比べる相手になる声の一覧。名前・所属で探して、大枠（VTuber・歌手など）で絞れます。The voices on voice-match, searchable by name or agency.' },
@@ -199,6 +203,13 @@ const voicePack = (): Plugin => ({
     // 運営が測った声のファイルがあって、測り方の版が違う時は止める（黙って 0 人で公開しない）
     const operator = read('./data/generated/operator-voices.json', noOperator);
     checkOperatorVoices(operator, MEASURE_VERSION);
+    // 本番のサイトで、運営が測った声が 0 人（ファイルが無い・空）の時も止める（Release が消えた時などに、近い声の出ないページを公開しない）。
+    // 手元の開発用のサーバーでは注意だけ出す
+    if (TARGET.production && !operator.voices.length) {
+      const text = '本番のサイトなのに、運営が測った声（data/generated/operator-voices.json）が 0 人です。Release「voices-data」から取ってくるか、tools/voices-release.ts make で作ってください。';
+      if (this.environment.mode === 'build') this.error(text);
+      else this.warn(text);
+    }
     const removed = read<{ names?: string[] }>('./data/generated/removed-names.json', {}).names ?? [];
     const { voices, features, dropped } = mergeVoices(
       [
@@ -221,7 +232,7 @@ export default defineConfig({
   worker: { plugins: () => [ortWasmUrl(), sizeCheck()] },
   build: {
     outDir: 'dist',
-    rollupOptions: {
+    rolldownOptions: {
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),
         about: fileURLToPath(new URL('./about.html', import.meta.url)),

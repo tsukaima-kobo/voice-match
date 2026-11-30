@@ -224,6 +224,12 @@ export const FEW_SECONDS = 3;
 export const LONG_SECONDS = 8;
 const NEED_FEW: readonly FeatureKey[] = ['pitchRange', 'pitchSkew', 'pitchMotion', 'f1Range', 'f2Range', 'mfccDelta', 'levelRange', 'slopeMid'];
 const NEED_LONG: readonly FeatureKey[] = ['rate', 'rateVar', 'pauseShare', 'pauseLen', 'runLen', 'rhythm', 'voicedShare'];
+/**
+ * 4 つ目のフォルマント（f4）が測れるのは、1 回で声 0.5 秒から（measure.ts は、F4 の取れた声の枠が 50 = 声 0.5 秒ある時だけ出す）。
+ * 録っている間の項目の札だけで使う。needOf は一言（ONE_LINE_SECONDS）のまま（本当の一言は 1〜2 秒で、多くは f4 も測れる。
+ * 0.5 にすると、tools/lib.ts の「一言」の目安から f4 が抜けて、本当の一言とずれる）
+ */
+export const F4_SECONDS = 0.5;
 /** その項目に、1 回で要る声（秒） */
 export function needOf(k: FeatureKey): number {
   return NEED_LONG.includes(k) ? LONG_SECONDS : NEED_FEW.includes(k) ? FEW_SECONDS : ONE_LINE_SECONDS;

@@ -1,5 +1,5 @@
 // src/ui/mic-picker.ts の試験。ページの部品・sessionStorage・マイクの一覧は、にせ物。
-// 確かめること: マイクの名前の一覧がまだ見えない時（Safari・Firefox の最初）も、前に選んだマイクを使う。一覧に無くなったら、端末の設定に戻す。
+// 確かめること: マイクの名前の一覧がまだ見えない時（Safari・Firefox の最初）も、前に選んだマイクを使う。一覧に無くなったら、端末の設定に戻し、覚えた物も消す。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 class FakeOption {
@@ -70,10 +70,16 @@ describe('micPicker', () => {
     const { select } = await mount();
     expect(select.options[0]!.text).toBe('いつものマイク（端末の設定）');
   });
-  it('一覧が見えて、もう無ければ、端末の設定に戻す', async () => {
+  it('一覧が見えて、もう無ければ、端末の設定に戻す。覚えた物も消す（ほかのページで、名前の見えないまま使わない）', async () => {
     devices = [{ kind: 'audioinput', deviceId: 'mic-a', label: 'A' }];
     const { picker, select } = await mount();
     expect(picker.get()).toBe('');
     expect(select.value).toBe('');
+    expect(store.has('voice-match-mic')).toBe(false);
+  });
+  it('名前の一覧が見えない間は、覚えた物を消さない', async () => {
+    devices = [{ kind: 'audioinput', deviceId: '', label: '' }];
+    await mount();
+    expect(store.get('voice-match-mic')).toBe('mic-b');
   });
 });

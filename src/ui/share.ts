@@ -15,13 +15,20 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 };
 
+/** シェアする物: 共有カードの中身（逆再生チャレンジの点かは、声真似の reverse） */
+export type ShareData = CardData;
+
 /** 共有の文（今の言葉で） */
-export function shareText(d: CardData): string {
+export function shareText(d: ShareData): string {
   if (d.kind === 'voice')
     return d.top
       ? t(`わたしの声に一番近いのは「${d.top.name}」でした（${d.top.word}）。あなたの声は誰に近い？`, `My voice is closest to “${d.top.name}” (${d.top.word}). Whose voice is yours closest to?`)
       : t('声を 45 項目で測って、声紋にしてみた。あなたの声はどんな模様？', 'I measured my voice in 45 ways and turned it into a voiceprint. What does yours look like?');
   const who = d.model.name;
+  if (d.reverse)
+    return who
+      ? t(`「${who}」の逆再生チャレンジ、${d.score} 点でした（${d.word}）。あなたは何点？`, `I scored ${d.score} in the reverse challenge with “${who}” (${d.word}). Can you beat it?`)
+      : t(`逆再生チャレンジの点数、${d.score} 点でした（${d.word}）。あなたは何点？`, `My reverse-challenge score: ${d.score} (${d.word}). Can you beat it?`);
   return who
     ? t(`「${who}」の声真似、${d.score} 点でした（${d.word}）。あなたは何点？`, `I scored ${d.score} imitating “${who}” (${d.word}). Can you beat it?`)
     : t(`声真似の点数、${d.score} 点でした（${d.word}）。あなたは何点？`, `My voice-mimic score: ${d.score} (${d.word}). Can you beat it?`);
@@ -111,13 +118,13 @@ export function mountFooter(): void {
 
 export interface ShareUi {
   /** 結果が出た時・言葉を切り替えた時に、カードを作り直す */
-  update(d: CardData): void;
+  update(d: ShareData): void;
 }
 
 /** 結果のシェアの所を `box` に作る */
 export function mountShare(box: HTMLElement): ShareUi {
   box.classList.add('share');
-  let data: CardData | null = null;
+  let data: ShareData | null = null;
   let card: HTMLCanvasElement | null = null;
   const head = el('header', 'section-head');
   const kicker = el('p', 'kicker');

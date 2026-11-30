@@ -16,16 +16,28 @@ export let ENTRY_BY_ID: ReadonlyMap<string, CatalogEntry> = new Map();
 /** 今の測り方と同じ版で測った物だけ（版が違う数字とは比べない）。kinds は大枠の印（src/data/kinds.ts） */
 export let PROFILES: readonly { id: string; features: Features; kinds: number }[] = [];
 
-/** 声のデータを読み終えた時（読めなかった時も、空のまま終わる） */
+/**
+ * 声のデータを使えなかった理由（読み終えるまでと、使えた時は null）。
+ * 'load' は読み込めなかった（電波が切れたなど。ページを読み直すと読めることがある）。
+ * 'version' は測り方の版が違った（ビルドで止める物なので、念のため）。どちらの時も、声は空のまま。
+ */
+export let voicesProblem: 'load' | 'version' | null = null;
+
+/** 声のデータを読み終えた時（読めなかった時も、空のまま終わる。その時は voicesProblem に理由がある） */
 export const voicesReady: Promise<void> = import('virtual:voice-pack')
   .then(({ default: pack }) => {
-    if (pack.m !== MEASURE_VERSION) return;
+    if (pack.m !== MEASURE_VERSION) {
+      voicesProblem = 'version';
+      return;
+    }
     const { voices, profiles } = unpackVoices(pack);
     CATALOG = voices;
     ENTRY_BY_ID = new Map(voices.map((v) => [v.id, v]));
     PROFILES = profiles as { id: string; features: Features; kinds: number }[];
   })
-  .catch(() => undefined);
+  .catch(() => {
+    voicesProblem = 'load';
+  });
 
 /**
  * 照合のモデル（tools/eval.ts が作る）。使えない物（版が違う・形が違う）は、ビルドで止める（vite.config.ts の modelCheck）。

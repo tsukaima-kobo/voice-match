@@ -5,7 +5,9 @@
 //    （Hugging Face の monteslu/htdemucs-web-onnx。MIT）を、版（revision）を決めて取ってくる。1 つずつ SHA-256 を確かめ、
 //    違えば止める（中身の分からない物を公開しない）。すでにあって同じ中身なら取り直さない。
 // 2. onnxruntime-web（MIT）の WebGPU 用の WASM（node_modules の物）を 2 つに分けて置く。Cloudflare Pages は 1 つのファイルが
-//    25 MiB まで（この WASM は約 28.7 MB）。ページは 2 つを読んでつなぎ、env.wasm.wasmBinary に渡す（src/voice/clean.worker.ts）。
+//    25 MiB まで（この WASM は約 28.7 MB）。ページは 2 つを読んでつなぎ、env.wasm.wasmBinary に渡す（src/voice/music.worker.ts）。
+//    この WASM には ONNX・protobuf・abseil・Eigen などの部品も入っている。onnxruntime-web の版を上げた時は、
+//    public/licenses/third-party.txt の ONNX Runtime の部品の表示も、その版の ThirdPartyNotices に合わせて見直す。
 // 3. public/models/models.json に、ファイルの名前・大きさ・Demucs の部品のつなぎ方を書く（ページはこれを読む）。
 // 取ってくるのは、ここに書いた住所と版の物だけ。利用者の声などは、どこにも送らない（取るだけ）。
 import { createHash } from 'node:crypto';

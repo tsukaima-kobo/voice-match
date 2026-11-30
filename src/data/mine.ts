@@ -31,6 +31,18 @@ export function loadMine(measureVersion: string): Mine | null {
   }
 }
 
+/**
+ * 何か残っているか（版が違う・形が違うなどで、loadMine が読めない物も入れる）。
+ * 読めない数字も「外す」で消せるように、外すボタンを出すかどうかは、これで決める（読めないだけでは消さない。サイトを前の版に戻した時のため）
+ */
+export function hasMine(): boolean {
+  try {
+    return localStorage.getItem(KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /** 残す。残せなかった時（ブラウザーが許さない時）は false */
 export function saveMine(mine: Mine): boolean {
   try {

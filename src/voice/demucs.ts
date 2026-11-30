@@ -1,5 +1,5 @@
 // 声真似練習場の「音楽を消す」: Demucs（htdemucs。Meta の Alexandre Défossez ほか。MIT）で、録った音から声だけを取り出す。
-// ここは AI の前後の計算だけ（AI そのものは src/voice/clean.worker.ts が onnxruntime-web の WebGPU で動かす）。
+// ここは AI の前後の計算だけ（AI そのものは src/voice/music.worker.ts が onnxruntime-web の WebGPU で動かす）。
 // 使う AI は、ブラウザー向けに 21 個に分けた物（Hugging Face の monteslu/htdemucs-web-onnx。MIT）。入力は 44.1 kHz の 2 チャンネルの
 // 7.8 秒（343980 サンプル）の音 `mix` と、その STFT `mag`。出力は、周波数の側 `x`（4 つの音 × 2 チャンネル × 実部・虚部 × 2048 × 336）と
 // 時間の側 `xt`（4 つの音 × 2 チャンネル × 343980）。声 = `xt` の声 + `x` の声の逆 STFT。

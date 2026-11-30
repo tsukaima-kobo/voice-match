@@ -1,6 +1,6 @@
 // 運営が測った声の代表値（tools/operator-voices-lib.ts）と、サイトでのまとめ方（src/data/sources.ts）
 import { describe, expect, it } from 'vitest';
-import { buildOperatorVoices, parseIdList, releaseProblem, sameNameGroups, type Snapshot } from '../tools/operator-voices-lib.ts';
+import { buildOperatorVoices, parseIdList, releaseProblem, removedMatcher, sameNameGroups, type Snapshot } from '../tools/operator-voices-lib.ts';
 import { checkOperatorVoices, fromOperatorVoices, mergeVoices } from '../src/data/sources.ts';
 import { FEATURE_KEYS } from '../src/voice/features.ts';
 import { MEASURE_COMPATIBLE, MEASURE_VERSION } from '../src/voice/measure.ts';
@@ -163,6 +163,25 @@ describe('運営が測った声の代表値', () => {
   it('一覧の読み方: # から後と空の行は無視', () => {
     expect([...parseIdList('a\n\n b # memo\n# all\r\nc')]).toEqual(['a', 'b', 'c']);
   });
+
+  it('削除の一覧（人物ID か名前）に当たる人は、--all でも --only でも入れない。名前は書き方が少し違っても、英語名でも当たる。記録には人数だけ', () => {
+    const ppl = [person('a'), person('b', { name: 'サクラ ミコ' }), person('c', { nameEn: 'Example Name' }), person('d')];
+    const ms = ppl.flatMap((p) => windows(p.personId, 'v1', twelve));
+    const removed = parseIdList('a # 人物ID\nさくらみこ\nexample-name\n');
+    const all = buildOperatorVoices(snap(ppl, ms), { measureVersion: MEASURE_VERSION, only: null, removed });
+    expect(all.file.voices.map((v) => v.name)).toEqual(['名前 d']);
+    const log = all.notes.join('\n');
+    expect(log).toMatch(/削除の一覧に当たる人: 3 人/);
+    for (const name of ['名前 a', 'サクラ ミコ', 'Example Name']) expect(log).not.toContain(name);
+    const only = buildOperatorVoices(snap(ppl, ms), { measureVersion: MEASURE_VERSION, only: new Set(['a', 'd']), removed });
+    expect(only.file.voices.map((v) => v.name)).toEqual(['名前 d']);
+    // 一覧が無い時は、今までと同じ
+    expect(buildOperatorVoices(snap(ppl, ms), { measureVersion: MEASURE_VERSION, only: null }).file.voices).toHaveLength(4);
+    // upload の確かめ: 一覧に足す前に作ったファイル（人物ID は入っていないので、名前で当てる）
+    const isRemoved = removedMatcher(removed);
+    expect(buildOperatorVoices(snap(ppl, ms), { measureVersion: MEASURE_VERSION, only: null }).file.voices.filter((v) => isRemoved(v)).map((v) => v.name)).toEqual(['サクラ ミコ', '名前 c']);
+    expect(all.file.voices.filter((v) => isRemoved(v))).toHaveLength(0);
+  });
 });
 
 describe('サイトでのまとめ方', () => {
@@ -263,12 +282,12 @@ describe('画面に出す所属の名前', () => {
     expect(affiliation('unverified_current_status; recording-time official agency identity preserved', 'Project:LIVIUM (recording-time affiliation)')).toBe('');
     // 現在所属があれば、それを出す
     expect(affiliation('すぺしゃりて', '国際VTuber')).toBe('すぺしゃりて');
-    // 所属の名前の中の言葉（&BLOOM VTuber Project・元VEE）は、そのまま
+    // 所属の名前の中の言葉（&BLOOM VTuber Project）は、そのまま。前の所属（元〇〇・旧〇〇）は出さない（今の所属は current に書く）
     expect(affiliation(null, '&BLOOM VTuber Project')).toBe('&BLOOM VTuber Project');
-    expect(affiliation(null, '元VEE')).toBe('元VEE');
+    for (const k of ['元VEE', '旧PRISM Project', '元Pixela Project']) expect(affiliation(null, k)).toBe('');
     expect(affiliation(null, 'Independent')).toBe('個人勢');
     // 集めた時の調査の名前と組（2026-11-28 の 1772 人で 372 人に入っていた）・言葉の分け方の付いた個人勢・離れた所属
-    for (const k of ['VTuber 10k調査', 'VTuber 10K DJ', 'VTuber 10K CS']) expect(affiliation(null, k)).toBe('');
+    for (const k of ['VTuber 10k調査', 'VTuber 1万人以上', 'VTuber 10K DJ', 'VTuber 10K CS']) expect(affiliation(null, k)).toBe('');
     expect(affiliation(null, '日本語個人勢')).toBe('個人勢');
     expect(affiliation(null, 'HOLOSTARS English 卒業生')).toBe('');
     expect(affiliation(null, 'VTuber Project 10K')).toBe('VTuber Project 10K');
@@ -293,6 +312,24 @@ describe('画面に出す所属の名前', () => {
     expect(r.notes.join('\n')).toMatch(/所属として出さない所属区分.*「国際VTuber」1 人/);
   });
 
+  it('所属区分ID が調査の物（vtuber-10k…）は、所属区分の書き方が何でも所属にしない（現在所属があれば、それを出す）', () => {
+    const twelve = Array(12).fill(200);
+    const ppl = [
+      person('a', { groupId: 'vtuber-10k', groupName: 'VTuber 1万人以上' }),
+      person('b', { groupId: 'vtuber-10k', groupName: 'VTuber 1万人以上' }),
+      person('c', { groupId: 'vtuber-10k', groupName: 'VTuber 10k調査' }),
+      person('d', { groupId: 'vtuber-10k-dj', groupName: '書き方を変えた組の名前' }),
+      person('e', { groupId: 'vtuber-10k', groupName: 'VTuber 1万人以上', currentAffiliation: 'ぶいすぽっ！' }),
+      person('f', { groupId: 'vtuber-project-10k', groupName: 'VTuber Project 10K' }),
+    ];
+    const r = buildOperatorVoices(
+      { summary: { measureVersions: [MEASURE_VERSION] }, peoples: ppl, measurements: ppl.flatMap((p) => windows(p.personId, 'v1', twelve)) },
+      { measureVersion: MEASURE_VERSION, only: null },
+    );
+    expect(r.file.voices.map((v) => v.group ?? '')).toEqual(['', '', '', '', 'ぶいすぽっ！', 'VTuber Project 10K']);
+    expect(r.notes.join('\n')).toMatch(/所属として出さない所属区分.*「VTuber 1万人以上」2 人/);
+  });
+
   it('現在所属が、そろえる前の所属区分の書き方で始まる時も、そろえた名前にする（現在所属が空の人と同じ）', () => {
     const twelve = Array(12).fill(200);
     const ppl = [
@@ -308,13 +345,31 @@ describe('画面に出す所属の名前', () => {
     expect(r.file.voices.map((v) => v.group ?? '')).toEqual(Array(7).fill('にじさんじ'));
   });
 
+  it('運営が調べた今の所属（current）は、シートの所属より先に使う。「なし」は所属なし。英語名はその一覧の物だけ', async () => {
+    const { parseCurrentList } = await import('../tools/operator-voices-lib.ts');
+    const current = parseCurrentList('# 今の所属\na\t個人勢\nb\tなし\nc\tすぺしゃりて\tSpecialite  # メモ\n\n');
+    expect([...current]).toEqual([['a', { group: '個人勢' }], ['b', { group: '' }], ['c', { group: 'すぺしゃりて', groupEn: 'Specialite' }]]);
+    expect(() => parseCurrentList('a\t個人勢\na\tなし')).toThrow(/2 回/);
+    expect(() => parseCurrentList('a 個人勢')).toThrow(/形ではありません/);
+    const ppl = [
+      person('a', { groupName: '元VEE', groupEn: 'VEE' }),
+      person('b', { groupName: 'ホロライブ', currentAffiliation: '元ホロライブ（公式表記：卒業生）', groupEn: 'hololive' }),
+      person('c', { groupName: '元VEE' }),
+      person('d', { groupName: '元VEE' }),
+    ];
+    const r = buildOperatorVoices(snap(ppl, ppl.flatMap((p) => windows(p.personId, 'v1', Array(12).fill(200)))), { measureVersion: MEASURE_VERSION, only: null, current: new Map([...current, ['x', { group: '個人勢' }]]) });
+    expect(r.file.voices.map((v) => [v.group ?? '', v.groupEn ?? ''])).toEqual([['個人勢', ''], ['', ''], ['すぺしゃりて', 'Specialite'], ['', '']]);
+    expect(r.notes.join('\n')).toMatch(/a: .*今の所属の一覧から: 所属「個人勢」/);
+    expect(r.notes.join('\n')).toMatch(/x: 今の所属の一覧にあるが、データに無い人物ID です/);
+  });
+
   it('現在所属が「…を卒業済み」のように所属を離れたと書いている時は、前の所属（所属区分）を出さない', async () => {
     const { affiliation } = await import('../tools/operator-voices-lib.ts');
     expect(affiliation('預見娛樂を卒業済み', '預見娛樂')).toBe('');
     expect(affiliation('Graduated from Example Live', 'Example Live')).toBe('');
     expect(affiliation('ホロライブ / 秘密結社holoX / 配信活動終了（Affiliate）', 'ホロライブ')).toBe('');
-    // 「元…」と書いた所属や、メモの中の「卒業生」は、今までどおり
-    expect(affiliation('元ホロライブ2期生（公式表記：卒業生）', 'ホロライブ')).toBe('元ホロライブ2期生');
+    // 「元…」と書いた現在所属も、前の所属なので出さない（メモの中の「卒業生」は見ない）
+    expect(affiliation('元ホロライブ2期生（公式表記：卒業生）', 'ホロライブ')).toBe('');
     expect(affiliation('Independent (graduated from Example Live)', 'Example Live')).toBe('個人勢');
     // 手元の記録に、所属を出さないわけを出す
     const r = buildOperatorVoices(snap([person('a', { groupName: '預見娛樂', currentAffiliation: '預見娛樂を卒業済み' })], windows('a', 'v1', Array(12).fill(200))), { measureVersion: MEASURE_VERSION, only: null });

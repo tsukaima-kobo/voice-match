@@ -2,8 +2,8 @@
 
 <h1 align="center">voice-match</h1>
 
-<p align="center"><b>あなたの声は、誰に近い？</b> — 一言話すだけで声を 45 項目で測り、近い声と、あなただけの声紋を出す Web サイト。<br>
-<b>Whose voice is yours closest to?</b> Say a single phrase: we measure your voice in 45 ways, find the closest voices, and draw your own voiceprint.</p>
+<p align="center"><b>あなたの声は、誰に近い？</b> — 一言話すだけで声を測り、近い声と、あなただけの声紋を出す Web サイト。話すほど、最大 45 項目で比べます。<br>
+<b>Whose voice is yours closest to?</b> Say a single phrase: we measure your voice, find the closest voices, and draw your own voiceprint. The more you talk, the more we compare — up to 45 measures.</p>
 
 <p align="center"><a href="https://voice-match.com/"><b>▶ サイトを開く / Try it</b></a>　·　<a href="https://voice-match.com/?lang=en">English</a>　·　<a href="https://x.com/tsukaima_kobo">X @tsukaima_kobo</a></p>
 
@@ -33,7 +33,7 @@
 一言話すと、声を測って、事前に測った声（数百〜、最終的には数万）の中から近い声を出す Web ページです。もう一言ずつ話すほど絞り込み、最大 45 項目（声の高さ・響き・話す速さなど）で比べます。ふだんの声でも、声真似でも試せます。利用者は何も登録しません。
 
 - 声のページ（`index.html`）: お題か決まった文を話すと、近い声 5 つ・近さの言葉・似ている所と違う所・自分の声の数字と声紋を出します。
-- 声真似練習場（`mimic.html`）: お手本をマイクで録って（お手本も真似も同じマイクで）、真似して話すと、近さの点数と直し方を出します。お手本がセリフ 1 つなら、抑揚とタイミングまで比べます（セリフ真似）。逆再生チャレンジ（逆再生を真似し、逆にして元の言葉と比べる）、キーボード操作、配信向けの表示があります。遊ぶ所は 1 つの枠にまとめ、説明・設定・くわしい結果は下の折りたたみに置いています。録った音はページを開いている間だけメモリーに置いて何回でも聞き直せ、ページを離れると消えます。
+- 声真似練習場（`mimic.html`）: お手本をマイクで録って（お手本も真似も同じマイクで）、真似して話すと、近さの点数と直し方を出します。お手本がセリフ 1 つなら、抑揚とタイミングまで比べます（セリフ真似）。逆再生チャレンジ（逆再生を真似し、逆にして元の言葉と比べる）、キーボード操作、配信向けの表示があります。遊ぶ所は 1 つの枠にまとめ、設定（使うマイク・ノイズカット・配信向けの表示）は枠の上の帯の右の歯車、説明・くわしい結果は下の折りたたみに置いています。録った音はページを開いている間だけメモリーに置いて何回でも聞き直せ、ページを離れると消えます。
 - 声を登録するページ（`register.html`）: マイク・ほかのタブの音・音声ファイルで声を測り、登録の「送る内容」を作ります。
 - じっくり測るページ（`measure.html`）: 決まった文を 20 分ほど読み、30 秒ごとの数字の中央値で代表値を作ります。声のページの相手に入れた数字は、このブラウザーの中だけに残り、「外す」で消えます。
 - 声の一覧（`voices.html`）: 入っている声を所属ごとに並べ、名前・所属で探し、大枠で絞れます。探した言葉は URL に入ります。
@@ -85,7 +85,7 @@ node tools/voices-release.ts make --sheet <シート.xlsx> --only <出す人の�
 | `src/ui/live-analysis.ts` | 録っている間の解析パネル（声の成分の図・高さの線・数字・測れる項目）と、計算中の演出 |
 | `src/ui/mic-picker.ts` | 使うマイクを選ぶ |
 | `src/ui/share.ts`・`share-card.ts` | 結果のシェア（X に投稿・画像を保存・画像つきで共有）、共有カード（1080×1350）、作った人のリンク、GitHub のスター |
-| `src/site-config.ts` | 本番か検証用か（`siteFor` がリポジトリの名前で選ぶ。公開の住所・スターの導線・削除のお願いの Issue の行き先が変わる。検証用ではスターの導線を出さない）・作った人のリンク（X など）・削除のお願いの窓口 |
+| `src/site-config.ts` | 本番か検証用か（`siteFor` がリポジトリの名前で選ぶ。変わるのは、スターの導線と検索に出すかだけ。住所は `VITE_SITE_URL` か本番の住所、削除のお願いの Issue は、いつも本番のリポジトリ）・作った人のリンク（X など）・削除のお願いの窓口 |
 | `src/i18n.ts`・`public/lang.js` | 言葉（日本語・英語）。見出しの右の JP / EN で切り替え。ページの文は両方を書き、CSS で片方を見せる。最初の言葉は ?lang=・前に選んだ言葉・ブラウザーの言葉の順 |
 | `src/prompts/prompts.ts` | お題と決まった文 |
 | `src/submit/` | 声の登録: 送る内容と壁 ①（`code.ts`）、壁 ③（`consensus.ts`）、Google フォームの住所（`config.ts`） |

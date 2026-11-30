@@ -14,7 +14,8 @@ if (gh && oss && link) {
   oss.hidden = false;
   link.href = gh;
 }
-// 削除のお願いの窓口: 住所は site-config.ts の 1 か所だけ
+// 削除のお願いの窓口: 住所の元は site-config.ts（Issue は、どのサイトでも本番のリポジトリの物）。JS が動かなくても押せるよう、
+// about.html にも同じ住所を書いておく（同じかは test/about-page.test.ts が確かめる）
 const setHref = (id: string, href: string) => {
   const a = document.getElementById(id) as HTMLAnchorElement | null;
   if (a) a.href = href;

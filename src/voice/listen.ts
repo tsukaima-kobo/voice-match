@@ -1,9 +1,11 @@
 // マイク（または、ほかのタブの音）から音を受ける。ブラウザーの加工（エコー消し・雑音消し・自動の音量）は切る（数字が変わるため）。
 // 音はメモリーの中だけに置き、呼んだ側が数字にしたら捨てる。どこにも送らない、端末にも残さない。
 // 止めた時と、始める途中で失敗した時は、すぐトラックを止め、AudioContext を閉じる。
-// タブの音は、ブラウザーの「共有」の画面で利用者がタブを選んだ時だけ取れる（声真似の練習のお手本用）。映像は使わない。
+// タブの音は、ブラウザーの「共有」の画面で利用者がタブを選んだ時だけ取れる（声の登録で、お手本を聞かせる時用）。映像は使わない。
 // `?test=1` の時だけ window.__voiceMatch.feed(samples, rate) で、マイクの代わりに決まった音を流せる（画面の確認用）。
 // マイクは選べる（listMics の一覧の deviceId を openMic に渡す）。一覧の名前は、ブラウザーがマイクを許可した後にだけ見える。
+// 録っている途中で、電話・Siri などに音の処理（AudioContext）を止められたら、マイクが外れた時と同じく onEnded で知らせる
+// （音が来ないまま「聞いています」で止まらないように）。
 import workletUrl from './capture.worklet.js?url&no-inline';
 import { t } from '../i18n.ts';
 
@@ -39,8 +41,11 @@ if (new URLSearchParams(location.search).has('test')) {
   };
 }
 
-/** マイクを開いて、音を `onChunk` に渡し続ける。マイクが外れた時などは `onEnded`。`deviceId` で選んだマイク（空なら端末の設定のマイク） */
-export async function openMic(onChunk: (x: Float32Array) => void, onEnded?: () => void, deviceId = ''): Promise<Mic> {
+/**
+ * マイクを開いて、音を `onChunk` に渡し続ける。マイクが外れた時などは `onEnded`（音の処理を止められた時は、名前が AudioInterruptedError の誤りを渡す）。
+ * `deviceId` で選んだマイク（空なら端末の設定のマイク）
+ */
+export async function openMic(onChunk: (x: Float32Array) => void, onEnded?: (e?: Error) => void, deviceId = ''): Promise<Mic> {
   if (fed) {
     // 確認用の音を、2048 ずつ、本当の 8 倍の速さで流す
     const { samples, rate } = fed;
@@ -109,15 +114,20 @@ export async function defaultMicName(): Promise<string> {
   return d ? d.label.replace(/^(既定|デフォルト|Default)\s*-\s*/i, '') : '';
 }
 
-/** ほかのタブの音を取れるブラウザーか（パソコンの Chrome・Edge など。スマホは取れない） */
+/**
+ * ほかのタブの音を取れるブラウザーか（パソコンの Chrome・Edge など。スマホは取れない）。
+ * Firefox・Safari は画面の共有はできても音を取れないので、Chrome 系だけが持つ suppressLocalAudioPlayback の印でも見分ける
+ */
 export function tabAudioSupported(): boolean {
   const md = navigator.mediaDevices as MediaDevices | undefined;
   const touch = matchMedia('(pointer: coarse)').matches;
-  return !!md && typeof md.getDisplayMedia === 'function' && !touch;
+  if (!md || typeof md.getDisplayMedia !== 'function' || touch) return false;
+  const known = typeof md.getSupportedConstraints === 'function' ? (md.getSupportedConstraints() as Record<string, boolean | undefined>) : {};
+  return !!known.suppressLocalAudioPlayback;
 }
 
 /** ほかのタブの音を取る。共有の画面で「タブの音声も共有」を選ばなかった時は、名前が NoAudioError の誤りにする */
-export async function openTabAudio(onChunk: (x: Float32Array) => void, onEnded?: () => void): Promise<Mic> {
+export async function openTabAudio(onChunk: (x: Float32Array) => void, onEnded?: (e?: Error) => void): Promise<Mic> {
   const options = {
     video: { displaySurface: 'browser' },
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
@@ -137,18 +147,44 @@ export async function openTabAudio(onChunk: (x: Float32Array) => void, onEnded?:
   return listenTo(stream, onChunk, onEnded);
 }
 
-async function listenTo(stream: MediaStream, onChunk: (x: Float32Array) => void, onEnded?: () => void): Promise<Mic> {
+/** 音の処理が止まったと見るまで待つ（ミリ秒）。すぐ戻る時は、録るのをやめない */
+export const HELD_WAIT_MS = 1000;
+
+/** 電話・Siri などに音の処理を止められた時の誤り */
+function interrupted(): Error {
+  const e = new Error('the audio was interrupted');
+  e.name = 'AudioInterruptedError';
+  return e;
+}
+/** 音の処理が止められているか（iPhone の電話などで suspended・interrupted になる。閉じた時は数えない） */
+const held = (c: AudioContext): boolean => (c.state as string) === 'suspended' || (c.state as string) === 'interrupted';
+
+async function listenTo(stream: MediaStream, onChunk: (x: Float32Array) => void, onEnded?: (e?: Error) => void): Promise<Mic> {
   let ctx: AudioContext | null = null;
   let stopped = false;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   const ended = () => {
     if (!stopped) onEnded?.();
+  };
+  // 音の処理が止まった: 少し待っても戻らなければ、録るのをやめるよう伝える（マイクが外れた時と同じ。止めるのは呼んだ側）
+  const onState = () => {
+    clearTimeout(holdTimer);
+    if (stopped || !ctx || !held(ctx)) return;
+    const c = ctx;
+    holdTimer = setTimeout(() => {
+      if (!stopped && held(c)) onEnded?.(interrupted());
+    }, HELD_WAIT_MS);
   };
   const release = () => {
     for (const t of stream.getTracks()) {
       t.removeEventListener('ended', ended);
       t.stop();
     }
-    if (ctx) closeContext(ctx);
+    clearTimeout(holdTimer);
+    if (ctx) {
+      ctx.removeEventListener('statechange', onState);
+      closeContext(ctx);
+    }
   };
   try {
     const AC = window.AudioContext ?? window.webkitAudioContext!;
@@ -175,6 +211,9 @@ async function listenTo(stream: MediaStream, onChunk: (x: Float32Array) => void,
     }
     for (const t of stream.getAudioTracks()) t.addEventListener('ended', ended);
     await c.resume();
+    // 始めから止められている（電話の途中など）: 音が来ないので、始めない
+    if (held(c)) throw interrupted();
+    c.addEventListener('statechange', onState);
     const label = stream.getAudioTracks()[0]?.label;
     return {
       rate: c.sampleRate,
@@ -219,6 +258,8 @@ export function micErrorText(e: unknown): string {
     case 'NotReadableError':
     case 'AbortError':
       return t('マイクを始められませんでした。ほかのアプリやタブがマイクを使っていないか確かめてください。', 'The microphone could not start. Check that no other app or tab is using it.');
+    case 'AudioInterruptedError':
+      return t('電話などで、音を受けるのが止められました。電話などが終わってから、もう一度押してください。', 'Receiving sound was stopped by something like a phone call. When it is over, press again.');
     default:
       return t('マイクを始められませんでした。もう一度押してください。', 'The microphone could not start. Please press again.');
   }

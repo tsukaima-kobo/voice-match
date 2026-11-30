@@ -19,29 +19,61 @@ const post = (m: unknown, transfer: Transferable[] = []) => (self as unknown as 
 
 let runner: Promise<SegmentRunner> | null = null;
 
+/**
+ * 読み込みで、これだけ何も届かなければ止めて誤りにする（ミリ秒）。届き続けていれば、遅い回線でも止めない
+ * （通信が途中で止まって切れないと、画面が「AI を読んでいます」のまま、いつまでも待つため）
+ */
+const STALL_MS = 30_000;
+
+/** 届くたびに時計を戻す。STALL_MS の間なにも届かなければ、読み込みをやめる（fetch と、その後の読み出しの両方） */
+function stallGuard(file: string): { signal: AbortSignal; kick(): void; done(): void } {
+  const ac = new AbortController();
+  let timer = 0;
+  const kick = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => ac.abort(new Error(`${file}: ${STALL_MS / 1000} 秒、何も届かない`)), STALL_MS) as unknown as number;
+  };
+  kick();
+  return { signal: ac.signal, kick, done: () => clearTimeout(timer) };
+}
+
 async function load(base: string, progress: (p: Progress) => void): Promise<SegmentRunner> {
-  const res = await fetch(new URL('models.json', base));
-  if (!res.ok) throw new Error(`models.json: HTTP ${res.status}`);
-  const index = (await res.json()) as ModelIndex;
+  const index = await (async () => {
+    const g = stallGuard('models.json');
+    try {
+      const res = await fetch(new URL('models.json', base), { signal: g.signal });
+      if (!res.ok) throw new Error(`models.json: HTTP ${res.status}`);
+      return (await res.json()) as ModelIndex;
+    } finally {
+      g.done();
+    }
+  })();
   const total = index.ort.parts.reduce((s, p) => s + p.bytes, 0) + index.demucs.pieces.reduce((s, p) => s + p.bytes, 0);
   let got = 0;
   const read = async (file: string, bytes: number): Promise<Uint8Array> => {
-    const r = await fetch(new URL(file, base));
-    if (!r.ok || !r.body) throw new Error(`${file}: HTTP ${r.status}`);
-    const out = new Uint8Array(bytes);
-    let at = 0;
-    const reader = r.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (at + value.length > out.length) throw new Error(`${file}: 大きさが models.json と違う`);
-      out.set(value, at);
-      at += value.length;
-      got += value.length;
-      progress({ stage: 'download', done: got, total });
+    const g = stallGuard(file);
+    try {
+      const r = await fetch(new URL(file, base), { signal: g.signal });
+      if (!r.ok || !r.body) throw new Error(`${file}: HTTP ${r.status}`);
+      g.kick();
+      const out = new Uint8Array(bytes);
+      let at = 0;
+      const reader = r.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        g.kick();
+        if (at + value.length > out.length) throw new Error(`${file}: 大きさが models.json と違う`);
+        out.set(value, at);
+        at += value.length;
+        got += value.length;
+        progress({ stage: 'download', done: got, total });
+      }
+      if (at !== bytes) throw new Error(`${file}: 大きさが models.json と違う`);
+      return out;
+    } finally {
+      g.done();
     }
-    if (at !== bytes) throw new Error(`${file}: 大きさが models.json と違う`);
-    return out;
   };
   // onnxruntime-web の WASM: 分けて置いた物をつなぐ
   const parts: Uint8Array[] = [];
@@ -70,6 +102,8 @@ async function load(base: string, progress: (p: Progress) => void): Promise<Segm
         executionProviders: [i === 0 ? { name: 'webgpu', forceCpuNodeNames: CPU_NODES } : { name: 'webgpu' }],
         graphOptimizationLevel: 'all',
         preferredOutputLocation: location,
+        // 部品を作る時の知らせ（「一部を CPU に回した」など）も、誤りだけにする。ort.env.logLevel はこれには効かない（渡さないと警告まで出る）
+        logSeverityLevel: 3,
       }),
     );
     bytes[i] = new Uint8Array(0);

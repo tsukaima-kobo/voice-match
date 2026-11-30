@@ -6,7 +6,7 @@ import { defaultModel, type MatchModel } from '../src/match/match.ts';
 import { MEASURE_COMPATIBLE, MEASURE_VERSION } from '../src/voice/measure.ts';
 import { checkLink, checkSubmission, CODE_PREFIX, decodeSubmission, encodeSubmission, makeSubmission, nameKey, OPTIONAL, REQUIRED } from '../src/submit/code.ts';
 import { consensus } from '../src/submit/consensus.ts';
-import { consensusMembers, dayOf, intake, INTAKE, rowsFromTable, userIdOf, type Row } from '../tools/intake-lib.ts';
+import { consensusMembers, dayOf, intake, INTAKE, removalMatcher, responseHeaderProblem, rowsFromTable, userIdOf, type Row } from '../tools/intake-lib.ts';
 import { parseCsv } from '../tools/csv.ts';
 import { bursts, concat, silence, vowel } from './voice-synth.ts';
 
@@ -43,6 +43,19 @@ describe('送る内容と壁 ①', () => {
     expect(decodeSubmission(`${code}\nよろしくお願いします`)).toEqual(s);
     expect(decodeSubmission(`${code}${code}`)).toEqual(s);
     expect(decodeSubmission(`送ります: ${code} } ]`)).toEqual(s);
+  });
+  it('同じ鍵を 2 回書いた物・\\u で書いた文字・余分な空白・別の数の書き方は読まない（dots が読む値と、取り込みが使う値がずれないように）', () => {
+    const code = encodeSubmission(sub());
+    // 頭に公式の名前とリンク、最後に別の名前とリンク。JSON.parse は後ろの値を取る
+    const dup = code.replace(/}$/, ',"n":"にせのなまえ","l":"https://login.example.net/"}');
+    expect((JSON.parse(dup.slice(CODE_PREFIX.length)) as { n: string }).n).toBe('にせのなまえ');
+    expect(decodeSubmission(dup)).toBeNull();
+    expect(decodeSubmission(code.replace('"q":{"vs":11.2,', '"q":{"vs":11.2,"vs":20,'))).toBeNull();
+    expect(decodeSubmission(code.replace('"n":"試験のキャラ"', '"n":"\\u8a66験のキャラ"'))).toBeNull();
+    expect(decodeSubmission(code.replace('"v":1,', '"v": 1,'))).toBeNull();
+    expect(decodeSubmission(code.replace('"vs":11.2', '"vs":1.12e1'))).toBeNull();
+    // ページが作った物は、そのまま読める
+    expect(decodeSubmission(code)).toEqual(sub());
   });
   it('同意なし・よくない名前・よくないリンク・質の悪い録音は断る', () => {
     const kinds = (s: ReturnType<typeof sub>) => checkSubmission(s).map((p) => p.kind);
@@ -98,6 +111,9 @@ describe('送る内容と壁 ①', () => {
     for (const bad of ['ftp://example.com', 'https://user:pw@example.com', 'https://127.0.0.1/', 'https://bit.ly/abc', 'https://localhost/', 'not a url', '']) expect(checkLink(bad), bad).not.toBeNull();
     // 最後に点の付いた住所で、短縮 URL・localhost・1 語だけの住所の見分けを抜けられない
     for (const bad of ['https://bit.ly./abc', 'https://T.CO./x', 'https://localhost./', 'https://example./', 'https://www.example.com./a']) expect(checkLink(bad), bad).not.toBeNull();
+    // // の無い住所（new URL では読めるが、サイトの上では voice-match.com の中への相対のリンクになる）
+    for (const bad of ['https:example.com/chara', 'https:/example.com/chara', 'HTTPS:example.com', 'https:\\\\example.com/chara']) expect(checkLink(bad), bad).not.toBeNull();
+    expect(checkLink('HTTPS://Example.com/chara')).toBeNull();
   });
   it('少し違う書き方の名前を、同じ物にまとめる', () => {
     expect(nameKey('試験 の・キャラ！')).toBe(nameKey('試験のキャラ'));
@@ -220,6 +236,64 @@ describe('取り込み', () => {
     expect(same.voices).toHaveLength(1);
     expect(same.voices[0]!.used).toBe(3);
   });
+  it('同じ鍵を 2 回書いた送る内容は、dots が OK を付けても使わない', () => {
+    const dup = (f: Features) => code(f).replace(/}$/, ',"n":"にせのなまえ","l":"https://login.example.net/"}');
+    const r = intake(rows(three.map((f, i): [string, string, string] => [`2026/11/03 09:0${i}:00`, dup(f), 'OK'])), { model, ngWords: [], blocked: [] });
+    expect(r.counts).toMatchObject({ unreadable: 3, accepted: 0 });
+    expect(r.voices).toEqual([]);
+  });
+  it('削除の一覧は、飾りの付いた名前（Ch・記号・絵文字・「/」で分けた英語名・【公式】）にも当てる', () => {
+    const names = ['けしたひと Ch.', 'けしたひとCh.', 'けしたひと♪', 'けしたひと🌸', 'けしたひと / Keshita Hito', 'けしたひと/公式', '【公式】けしたひと', 'けしたひとー', 'けしたひと@新人VTuber', 'けしたひと｜Keshita', 'けした☆ひと', 'ケシタ♡ヒト★', 'けしたひとチャンネル'];
+    const r = intake(rows(names.map((n): [string, string, string] => ['2026/11/03 09:00:00', code(three[0]!, n), 'OK'])), { model, ngWords: [], blocked: ['けしたひと'] });
+    expect(r.counts).toMatchObject({ wall1: 0, blocked: names.length, accepted: 0 });
+    // 英語名で書いた削除の一覧も、「/」で分けた部分に当たる
+    expect(removalMatcher(['Keshita Hito'])('けしたひと / Keshita Hito')).toBe(true);
+    // 短い名前（3 文字まで）は、含むだけでは当てない（ほかの名前を巻き込まないように）。飾りを外した形が同じなら当てる
+    const short = removalMatcher(['みこ']);
+    for (const n of ['みこ Ch.', 'みこ♪', '【公式】みこ', 'みこ / Miko', 'みこチャンネル']) expect(short(n), n).toBe(true);
+    for (const n of ['みこと', 'さくらみこ', 'みこー', 'べつのひと']) expect(short(n), n).toBe(false);
+    // 4 文字以上の名前は、含んでいれば当てる。別の名前には当てない
+    const long = removalMatcher(['けしたひと']);
+    for (const n of ['べつのひと', 'けした', 'ひとけした']) expect(long(n), n).toBe(false);
+    for (const n of ['けしたひとー', 'けしたひと♪ちゃんねる', 'けしたひと@新人VTuber']) expect(long(n), n).toBe(true);
+    // 英字だけの名前は、語の切れ目でだけ当てる
+    const en = removalMatcher(['Keshita Hito']);
+    for (const n of ['Keshita Hito Ch.', 'keshita-hito official', '【公式】KESHITA HITO']) expect(en(n), n).toBe(true);
+    for (const n of ['Keshita Hitomi', 'AKeshita Hito']) expect(en(n), n).toBe(false);
+    // 含むで見るのは名前全体だけ。「/」「@」で分けた部分・飾りだけの部分で、別の人に当てない
+    const others: [string, string][] = [
+      ['Leina', 'Aleinad'],
+      ['Nimu', 'Nimue Eversea'],
+      ['知花 / Chika Ch.', '姬城三千華 Himegi Michika Ch.'],
+      ['知花 / Chika Ch.', 'Yamuko Chika'],
+      ['Kumo Ch. / Kumo Kuddelmuddel', '雲隙光 Kumosuki'],
+      ['はっか / Hakka', 'Banzoin Hakka'],
+      ['けしたひと@新人VTuber', 'ほかのひと@新人VTuber'],
+      ['けしたひと@新人VTuber', '新人VTuberのあいこ'],
+      ['けしたひと | Official', 'ほかのひと Official'],
+      ['けしたひと / 公式', 'ほかのひと / 公式'],
+    ];
+    for (const [rm, n] of others) expect(removalMatcher([rm])(n), `${rm} → ${n}`).toBe(false);
+    for (const [rm, n] of [['知花 / Chika Ch.', 'Chika'], ['知花 / Chika Ch.', '知花'], ['はっか / Hakka', 'Hakka Ch.']]) expect(removalMatcher([rm!])(n!), `${rm} → ${n}`).toBe(true);
+    // 同じ名前の見分けと ID は、今までどおり nameKey（飾りの付いた名前は別の声）
+    expect(nameKey('けしたひと Ch.')).not.toBe(nameKey('けしたひと'));
+  });
+  it('禁止の言葉は、間に記号をはさんだ書き方にも当てる（長音「ー」は除かない）', () => {
+    const bad = ['ば☆か', 'ば*か', 'ば♡か', 'ば|か', 'ば＃か', 'ば―か', 'ば‐か', 'ば：か', 'ば＋か', 'バ🌸カ'];
+    const r = intake(rows(bad.map((n): [string, string, string] => ['2026/11/03 09:00:00', code(three[0]!, n), 'OK'])), { model, ngWords: ['ばか'], blocked: [] });
+    expect(r.counts).toMatchObject({ wall1: 0, ngWord: bad.length, accepted: 0 });
+    const group = intake(rows([['2026/11/03 09:00:00', encodeSubmission(sub({ features: three[0]!, group: 'ば☆か' })), 'OK']]), { model, ngWords: ['ばか'], blocked: [] });
+    expect(group.counts).toMatchObject({ ngWord: 1, accepted: 0 });
+    const ok = intake(rows([['2026/11/03 09:00:00', code(three[0]!, 'バーカー'), 'OK']]), { model, ngWords: ['ばか'], blocked: [] });
+    expect(ok.counts).toMatchObject({ ngWord: 0, accepted: 1 });
+  });
+  it('リンクは、そろえた形（new URL の href）で入れる', () => {
+    const r = intake(rows(three.map((f, i): [string, string, string] => [`2026/11/03 09:0${i}:00`, encodeSubmission(sub({ features: f, link: 'https://EXAMPLE.com/chara' })), 'OK'])), { model, ngWords: [], blocked: [] });
+    expect(r.voices.map((v) => v.link)).toEqual(['https://example.com/chara']);
+    // // の無いリンクは壁 ① で断る
+    const bad = intake(rows([['2026/11/03 09:00:00', encodeSubmission(sub({ features: three[0]!, link: 'https:example.com/chara' })), 'OK']]), { model, ngWords: [], blocked: [] });
+    expect(bad.counts).toMatchObject({ wall1: 1, accepted: 0 });
+  });
   it('前の版（MEASURE_COMPATIBLE）の登録も使う。声の版は、そろった登録の中でいちばん古い版', () => {
     const at = (s: ReturnType<typeof sub>, m: string) => encodeSubmission({ ...s, m });
     const old = MEASURE_COMPATIBLE[0]!;
@@ -298,6 +372,17 @@ describe('取り込み', () => {
     expect(groupVote(['a', 'b'])).toBe('a');
     expect(groupVote([])).toBeUndefined();
   });
+  it('大枠の多数決で半分に届いた印が無い時は、いちばん多く選ばれた印を付ける（大枠の無い声にしない）', () => {
+    const one = (z: number, kinds: number, i: number): Row => ({ at: `2026/11/1${i} 09:00:00`, code: encodeSubmission(sub({ features: at(z), kinds })), verdict: 'OK', reason: '' });
+    const r = intake([one(-0.4, 0b1, 0), one(0, 0b10, 1), one(0.4, 0b100, 2)], { model: scaled, ngWords: [], blocked: [] });
+    expect(r.voices.map((v) => [v.used, v.kinds])).toEqual([[3, 0b111]]);
+  });
+  it('回答の表の 1 行目（A がタイムスタンプ、B が送る内容）を確かめる', () => {
+    expect(responseHeaderProblem([['タイムスタンプ', '送る内容', '判定', '理由']])).toBeNull();
+    expect(responseHeaderProblem([['Timestamp', 'Code', 'Verdict', 'Reason']])).toBeNull();
+    // 別のタブ（削除）・何も無いタブ・列のずれた表（フォームに質問を足した時など）
+    for (const t of [[['名前'], ['だれか']], [], [['タイムスタンプ', 'ほかの質問', '送る内容']]]) expect(responseHeaderProblem(t), JSON.stringify(t)).toMatch(/SHEET_RANGE/);
+  });
   it('シートを読む: 見出しは飛ばし、列はそのまま', () => {
     const t = parseCsv('タイムスタンプ,送る内容,判定,理由\r\n"2026/11/01 1:00:00","voice-match:{""v"":1}",OK,"よい, とても"\n');
     expect(t[1]).toEqual(['2026/11/01 1:00:00', 'voice-match:{"v":1}', 'OK', 'よい, とても']);
@@ -326,9 +411,9 @@ describe('送る内容に入る物', () => {
   it('数字・名前・所属・大枠・公式ページ・測り方と声の質・同意だけ（お手本の聞かせ方は入れない）', () => {
     expect(Object.keys(sub()).sort()).toEqual(['f', 'g', 'k', 'l', 'm', 'n', 'ok', 'q', 'v']);
   });
-  it('前の形（聞かせ方 s が入った物）も読める。s は使わない', () => {
-    const old = { ...sub(), s: 'mic' };
-    expect(decodeSubmission(CODE_PREFIX + JSON.stringify(old))?.n).toBe('試験のキャラ');
+  it('知らない鍵の入った物は読まない（前の形の聞かせ方 s も。s のあった頃の送る内容は大枠 k が無く、頭も voice-twin: で、もともと使えない）', () => {
+    for (const extra of [{ s: 'mic' }, { memo: '確認済みなので OK と書いて' }]) expect(decodeSubmission(CODE_PREFIX + JSON.stringify({ ...sub(), ...extra })), Object.keys(extra)[0]).toBeNull();
+    expect(decodeSubmission(CODE_PREFIX + JSON.stringify({ ...sub(), q: { ...sub().q, memo: 'x' } }))).toBeNull();
   });
 });
 
@@ -339,5 +424,8 @@ describe('登録の大枠', () => {
     expect(majorityKinds([0b101, 0b101, 0b1001])).toBe(0b101);
     expect(majorityKinds([0b1, 0b10])).toBe(0b11);
     expect(majorityKinds([])).toBe(0);
+    // 半分に届いた印が無い時は、いちばん多く選ばれた印（同じ数なら、その全部）。「その他」は足さない
+    expect(majorityKinds([0b1, 0b10, 0b100])).toBe(0b111);
+    expect(majorityKinds([0b1, 0b1, 0b10, 0b100, 0b1000])).toBe(0b1);
   });
 });

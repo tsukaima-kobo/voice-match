@@ -145,7 +145,8 @@ export interface MeasureOptions {
   contour?: boolean;
   /**
    * ほかのタブの音など、BGM やほかの人の声が混ざる音: その人のいちばん多い高さから BGM_BAND_ST 半音より離れた枠を、
-   * 声の高さ（と、それを使う項目）に使わない。マイクの声と、運営が測った声（声を抜き出した音）には使わない（数字が変わるため）
+   * 声の高さ（と、それを使う項目）に使わない。マイクの声と、運営が測った声（声を抜き出した音）には使わない（数字が変わるため）。
+   * 今はページからは使っていない（声のページのタブの音は外した。声の登録のタブの音に使うかは、数字が変わるので決めていない）
    */
   bgm?: boolean;
   /**
@@ -241,6 +242,8 @@ export function resample(x: Float64Array, from: number, to: number): Float64Arra
 }
 
 /* ---- 2次のフィルター（Butterworth、RBJ の式） ---- */
+/** いちばん小さい正規化数（これより 0 に近い数は非正規化数） */
+const DBL_MIN = 2.2250738585072014e-308;
 function biquad(x: Float64Array, kind: 'low' | 'high', hz: number, rate: number): Float64Array {
   const w0 = (2 * Math.PI * hz) / rate;
   const cs = Math.cos(w0),
@@ -258,7 +261,10 @@ function biquad(x: Float64Array, kind: 'low' | 'high', hz: number, rate: number)
     y2 = 0;
   for (let i = 0; i < x.length; i++) {
     const xi = x[i]!;
-    const yi = b0 * xi + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    let yi = b0 * xi + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    // 音の後にぴったり 0 が 2.6 秒ほど続くと、出力は 0 にならず、非正規化数（DBL_MIN より小さい数）のまま回り続ける。
+    // その後の計算は、Intel の CPU などでとても遅くなる。非正規化数だけを 0 にする（その枠は −200 dB で使わないので、数字は同じ）
+    if (yi !== 0 && yi < DBL_MIN && yi > -DBL_MIN) yi = 0;
     x2 = x1;
     x1 = xi;
     y2 = y1;
@@ -507,6 +513,11 @@ function pulseOf(x: Float64Array, centre: number): number {
  */
 function liftHigh(lp: Float64Array, f0: Float64Array, alt: Float64Array, deeper: Float64Array, runs: [number, number][]): void {
   const nF = f0.length;
+  // 声のある枠の高さの中央値が低い（男性の話し声など）時は戻さない（細い響きで鳴った枠を、高い声と取り違えないため）。
+  // 中央値は f0 だけで決まるので、下の倍音の山の計算より先に見る（戻さない声で、使わない計算をしない。答えは同じ）
+  const voicedHz: number[] = [];
+  for (let f = 0; f < nF; f++) if (f0[f]! > 0) voicedHz.push(f0[f]!);
+  if (median(voicedHz) < LIFT_FLOOR) return;
   // 枠ごと・k（2・3）ごとの、F/2 の [山, 横] と F/3 の [山, 横]（見ない枠は NaN）と、枠の中の大きさの揺れ
   const ev = new Float64Array(8 * nF).fill(NaN);
   const pulse = new Float64Array(nF);
@@ -528,10 +539,6 @@ function liftHigh(lp: Float64Array, f0: Float64Array, alt: Float64Array, deeper:
     if (!Number.isNaN(ev[8 * f]!) || !Number.isNaN(ev[8 * f + 4]!)) pulse[f] = pulseOf(lp, centre);
   }
   if (!any) return;
-  // 声のある枠の高さの中央値が低い（男性の話し声など）時は戻さない（細い響きで鳴った枠を、高い声と取り違えないため）
-  const voicedHz: number[] = [];
-  for (let f = 0; f < nF; f++) if (f0[f]! > 0) voicedHz.push(f0[f]!);
-  if (median(voicedHz) < LIFT_FLOOR) return;
   const lift = new Uint8Array(nF);
   const sum = new Float64Array(4);
   for (const [a, b] of runs) {

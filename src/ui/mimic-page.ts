@@ -17,7 +17,8 @@
 // 声の登録は、声を登録するページ（register.html）に分けた（タブの音・音声ファイルも使えるように）。
 // 画面（2026-11-18、運営「ゲーム画面は逆再生キングみたいに、文字は下の方に隠して遊びやすい形に」）: 遊ぶ所を 1 つの大きな枠（#game）に
 // まとめ、段階（data-phase）で中身を入れ替える。ref = お手本を録る、mim = 聞いて真似する、result = 点数。今することは短い 1 行（#cue）
-// だけにして字幕のように下に出し、説明・設定・くわしい結果は、下の折りたたみ（.more）に置く。点数は、数えあがる数字・ランク・
+// だけにして字幕のように下に出し、説明・くわしい結果（と設定の説明）は、下の折りたたみ（.game-more）に置く。設定そのものは、上の帯の
+// 歯車（#hud-set）の板。点数は、数えあがる数字・ランク・
 // お手本とあなたの高さの線を重ねた図（2026-11-19、運営が示した配信の動画を見て、遊び方の作りだけを取った）。名前・絵・見た目は、ほかのゲームから写さない。
 // 声から性別や年齢を判断しない。お題のランダムはお題の選び方だけ。
 import { micErrorText, openMic, type Mic } from '../voice/listen.ts';
@@ -37,7 +38,7 @@ import { adviceFor, differences, mimicScore, scoreRank, scoreWord } from '../mim
 import { nextPromptIndex, nextReadingIndex, promptText, readingText } from '../prompts/prompts.ts';
 import { mountLang, onLang, t } from '../i18n.ts';
 import { mountFooter, mountGithubLink, mountShare } from './share.ts';
-import { cleanAudio, musicSupport, type CleanChoice, type CleanStage, type MusicSupport } from '../voice/clean.ts';
+import { cleanAudio, musicSupport, stopCleaning, type CleanChoice, type CleanStage, type MusicSupport } from '../voice/clean.ts';
 import { createPlayback, reversed, type Clip } from './playback.ts';
 
 /** 録る長さの最大（秒） */
@@ -135,8 +136,10 @@ function drawClean(): void {
   const notes: string[] = [];
   if (music && !music.ok) {
     if (music.why === 'gpu') setTitle(cleanBigLabel, 'ノイズカットの「大」は、このブラウザーでは使えません（WebGPU のパソコンの Chrome・Edge など）', '“Strong” noise cut is not available in this browser (needs WebGPU: Chrome, Edge… on a computer)');
+    else if (music.why === 'net') setTitle(cleanBigLabel, 'ノイズカットの「大」の AI の一覧を読めませんでした。少し後で、設定をもう一度開いてください', 'Could not read the list of AI files for “Strong” noise cut. Open the settings again a little later');
     else setTitle(cleanBigLabel, 'ノイズカットの「大」の AI が、まだこのサイトにありません', 'The AI for “Strong” noise cut is not on this site yet');
-  } else if (music?.ok && cleanLevel() === 'big' && !model) notes.push(t(`「大」は、最初の 1 回だけ AI（約 ${Math.round(music.bytes / 1e6)} MB）を読みます。音は送りません`, `“Strong” reads the AI (about ${Math.round(music.bytes / 1e6)} MB) the first time only. No sound is sent`));
+  } else if (music?.ok) setTitle(cleanBigLabel, 'BGM・伴奏も消して、声だけにします', 'Also removes BGM and backing tracks, leaving the voice');
+  if (music?.ok && cleanLevel() === 'big' && !model) notes.push(t(`「大」は、最初の 1 回だけ AI（約 ${Math.round(music.bytes / 1e6)} MB）を読みます。音は送りません`, `“Strong” reads the AI (about ${Math.round(music.bytes / 1e6)} MB) the first time only. No sound is sent`));
   if (model) {
     const now = choiceNow();
     const same = now.denoise === model.clean.denoise && now.music === model.clean.music;
@@ -146,13 +149,24 @@ function drawClean(): void {
   cleanNote.hidden = !notes.length;
   drawSet();
 }
+/**
+ * 「大」を使えるかを調べる。部品の一覧を読めなかった時（通信が一瞬切れた・サーバーが一度だけ誤りを返した）は、設定の板を開いた時に、
+ * もう一度調べる（読み直さなくても使えるように）。ブラウザーで動かない時（gpu）と、使える時は、調べ直さない
+ */
+let musicChecking = false;
+function checkMusic(): void {
+  if (musicChecking || music?.ok || music?.why === 'gpu') return;
+  musicChecking = true;
+  void musicSupport().then((s) => {
+    musicChecking = false;
+    music = s;
+    if (!s.ok && cleanBig.checked) cleanInputs.find((r) => r.value === 'off')!.checked = true;
+    lockAll();
+    drawClean();
+  });
+}
 cleanBig.disabled = true;
-void musicSupport().then((s) => {
-  music = s;
-  if (!s.ok && cleanBig.checked) cleanInputs.find((r) => r.value === 'off')!.checked = true;
-  lockAll();
-  drawClean();
-});
+checkMusic();
 for (const c of cleanInputs) c.addEventListener('change', drawClean);
 
 /* ---- 上の帯の設定（マイクの名前・ノイズカットの小さな札。押すと、マイク・ノイズカット・配信向けを変える板が開く） ---- */
@@ -171,6 +185,10 @@ micSelect.addEventListener('change', drawSet);
 // マイクの名前は、許可した後に出る（一覧を作り直す）。出し直した時も札を合わせる
 new MutationObserver(drawSet).observe(micSelect, { childList: true, subtree: true, characterData: true });
 new MutationObserver(drawSet).observe($('mic-pick'), { attributes: true, attributeFilter: ['hidden'] });
+// 開いた時: 「大」の部品の一覧を読めなかったなら、もう一度調べる
+setBox.addEventListener('toggle', () => {
+  if (setBox.open) checkMusic();
+});
 // 板の外を押した時・Esc で閉じる
 document.addEventListener('pointerdown', (e) => {
   if (setBox.open && !setBox.contains(e.target as Node)) setBox.open = false;
@@ -179,7 +197,10 @@ setBox.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !setBox.open) return;
   e.stopPropagation();
   setBox.open = false;
-  setBox.querySelector('summary')!.focus();
+  const summary = setBox.querySelector('summary')!;
+  summary.focus();
+  // Esc で閉じて札に戻ったフォーカスは、キーボードで選んで来た物ではない（次の Space はゲームの Space。Enter なら板が開く）
+  escFocus = summary;
 });
 
 /** 音をきれいにしている間の文（言葉を切り替えても出したままにする） */
@@ -263,9 +284,10 @@ function clipOf(key: string): { clip: Clip; reverse: boolean } | null {
   if ((key === 'mine' || key === 'mine-rev') && shown?.clip) return { clip: shown.clip, reverse: key === 'mine-rev' };
   return null;
 }
+/** 録っている間か。その間は鳴らさない（マイクに入るため。エコー消しは切ってある） */
+const recordingNow = () => refState === 'asking' || refState === 'listening' || mimState === 'asking' || mimState === 'listening';
 function drawPlay(): void {
-  // 録っている間は鳴らさない（マイクに入るため）
-  const recording = refState === 'asking' || refState === 'listening' || mimState === 'asking' || mimState === 'listening';
+  const recording = recordingNow();
   for (const b of document.querySelectorAll<HTMLButtonElement>('button[data-play]')) {
     const key = b.dataset.play!;
     const on = playback.playing === key;
@@ -279,6 +301,8 @@ function togglePlay(key: string): void {
     playback.stop();
     return;
   }
+  // 録っている間は鳴らさない（ボタンは drawPlay が押せなくしている。キーボードの P・O・M も、ここで止める）
+  if (recordingNow()) return;
   const c = clipOf(key);
   if (c) playback.play(key, c.clip, c.reverse);
 }
@@ -488,8 +512,18 @@ let refMsg: Msg = () => '',
   refBad = false,
   mimMsg: Msg = () => '',
   mimBad = false;
+/** 録りはじめた時、「録り終えた」「やめる」が画面の外にあれば、見える所まで送る（上の帯が 2 段になる低い窓など） */
+function revealActions(btn: HTMLElement): void {
+  // ボタンの並び（狭い画面では 2 段になる）ごと見せる
+  const box = btn.closest<HTMLElement>('.actions') ?? btn;
+  requestAnimationFrame(() => {
+    const r = box.getBoundingClientRect();
+    if (r.height && (r.bottom > innerHeight || r.top < 0)) box.scrollIntoView({ block: 'nearest' });
+  });
+}
 /** お手本の所を描く。`redraw` は言葉を切り替えた時（声の玉はそのまま） */
 function showRef(next: RefState, msg: Msg, bad = false, redraw = false): void {
+  if (next === 'listening' && refState !== 'listening' && !redraw) revealActions(ref.done);
   refState = next;
   refMsg = msg;
   refBad = bad;
@@ -508,7 +542,8 @@ function showRef(next: RefState, msg: Msg, bad = false, redraw = false): void {
   // キーボードの印（Space は、お手本が無い時だけ「録る」。ある時は「真似する」）
   ref.rec.dataset.key = model ? '' : 'Space';
   ref.done.hidden = next !== 'listening';
-  ref.cancel.hidden = !(next === 'listening' || next === 'asking');
+  // ノイズカットをかけている間（「大」の AI を読んでいる間も）も、やめられる
+  ref.cancel.hidden = !(next === 'listening' || next === 'asking' || next === 'cleaning');
   ref.done.textContent = t('録り終えた', 'Done');
   ref.cancel.textContent = t('やめる', 'Stop');
   ref.play.hidden = !model || busy;
@@ -631,18 +666,20 @@ function refStop(): void {
   refTake.drop();
 }
 function refCancel(): void {
+  // ノイズカットをかけている途中なら、その Worker も止める（AI を読んでいる途中・通信が止まった時も抜けられる。録った音は 0 で埋まる）
+  if (refState === 'cleaning') stopCleaning();
   refStop();
   showRef(model ? 'ready' : 'idle', M('やめました。録っていた音は捨てました。', 'Stopped. The sound being recorded was thrown away.'));
 }
-/** マイクが外れた時: 録り終えられる長さがあれば、そこまでで測る。無ければ止めて、そのことを伝える */
-function refEnded(): void {
+/** マイクが外れた時（e が AudioInterruptedError なら、電話などで音の処理を止められた時）: 録り終えられる長さがあれば、そこまでで測る。無ければ止めて、そのことを伝える */
+function refEnded(e?: Error): void {
   if (refState !== 'listening') return;
   if (refTake.seconds >= REF_DONE_AFTER) {
     refFinish();
     return;
   }
   refStop();
-  showRef('failed', M('マイクが外れたので止めました。つなぎ直して、もう一度押してください。', 'The microphone went away, so this stopped. Plug it back in and press again.'), true);
+  showRef('failed', e?.name === 'AudioInterruptedError' ? () => micErrorText(e) : M('マイクが外れたので止めました。つなぎ直して、もう一度押してください。', 'The microphone went away, so this stopped. Plug it back in and press again.'), true);
 }
 /** お手本の音が来ないまま WAIT_MAX 秒たった時: 止めて伝える（マイクを開いたままにしない） */
 function refQuiet(): void {
@@ -779,6 +816,7 @@ let mimToken = 0;
 
 /** 真似の所を描く。`redraw` は言葉を切り替えた時（声の玉はそのまま） */
 function showMim(next: MimState, msg: Msg, bad = false, redraw = false): void {
+  if (next === 'listening' && mimState !== 'listening' && !redraw) revealActions(mim.done);
   mimState = next;
   mimMsg = msg;
   mimBad = bad;
@@ -793,7 +831,7 @@ function showMim(next: MimState, msg: Msg, bad = false, redraw = false): void {
   mim.done.textContent = t('話し終えた', 'Done');
   mim.cancel.textContent = t('やめる', 'Stop');
   mim.done.hidden = next !== 'listening';
-  mim.cancel.hidden = !(next === 'listening' || next === 'asking');
+  mim.cancel.hidden = !(next === 'listening' || next === 'asking' || next === 'cleaning');
   const busy = isBusy(next);
   ref.rec.disabled = busy;
   topic.next.disabled = topic.read.disabled = busy;
@@ -890,13 +928,14 @@ function mimStop(): boolean {
   return true;
 }
 function mimCancel(): void {
+  if (mimState === 'cleaning') stopCleaning();
   mimToken++;
   mimTake.stop();
   mimTake.drop();
   showMim(model ? 'idle' : 'locked', M('やめました。音は捨てました。', 'Stopped. The sound was thrown away.'));
 }
-/** マイクが外れた時: 話し終えられる長さがあれば、そこまでで測る。無ければ止めて、そのことを伝える */
-function mimEnded(): void {
+/** マイクが外れた時（e が AudioInterruptedError なら、電話などで音の処理を止められた時）: 話し終えられる長さがあれば、そこまでで測る。無ければ止めて、そのことを伝える */
+function mimEnded(e?: Error): void {
   if (mimState !== 'listening') return;
   if (mimTake.seconds >= MIM_DONE_AFTER) {
     mimFinish();
@@ -905,7 +944,7 @@ function mimEnded(): void {
   mimToken++;
   mimTake.stop();
   mimTake.drop();
-  showMim('failed', M('マイクが外れたので止めました。つなぎ直して、もう一度押してください。', 'The microphone went away, so this stopped. Plug it back in and press again.'), true);
+  showMim('failed', e?.name === 'AudioInterruptedError' ? () => micErrorText(e) : M('マイクが外れたので止めました。つなぎ直して、もう一度押してください。', 'The microphone went away, so this stopped. Plug it back in and press again.'), true);
 }
 
 mim.start.addEventListener('click', () => void mimStart());
@@ -1024,6 +1063,14 @@ function render(tg: Target, mine: Features, mineContour: Contour | undefined, cl
   paint();
   return true;
 }
+/** 逆にした写し（逆再生チャレンジの図。高さ・大きさの並びを後ろから） */
+const backwards = (v: Float32Array): Float32Array => v.slice().reverse();
+/**
+ * 逆再生チャレンジの直し方: line.ts の出だし・語尾は、元の言葉の向きで決まる。遊ぶ人が聞いて言ったのは逆再生の向きなので、
+ * 出だしと語尾を入れ替えて出す（真ん中・速さはそのまま。点数は変わらない）
+ */
+const PLACE_FLIP: Record<string, string> = { 出だし: '語尾', 語尾: '出だし', 'the start': 'the ending', 'the ending': 'the start' };
+const flipPlace = (text: string): string => text.replace(/出だし|語尾|the start|the ending/g, (w) => PLACE_FLIP[w] ?? w);
 /** 結果の言葉と図（今の言葉で。点数の数えあがりはしない） */
 function paint(): void {
   if (!shown) return;
@@ -1057,7 +1104,13 @@ function paint(): void {
     part('sub-timing', line.timing);
     part('sub-voice', voice?.score ?? null);
     $('sub-voice').hidden = reverse;
-    drawLineChart($('line-chart'), tg.contour!, line.warped);
+    // 逆再生チャレンジは、聞いた逆再生の向き（あなたが言った向き）で描く。下の大きさの山も一緒に逆にする
+    const c = tg.contour!;
+    if (reverse) drawLineChart($('line-chart'), { step: c.step, pitch: backwards(c.pitch), level: backwards(c.level) }, backwards(line.warped));
+    else drawLineChart($('line-chart'), c, line.warped);
+    $('legend-ref').textContent = reverse ? t('逆再生の音', 'Reversed sound') : t('お手本', 'Model');
+    $('legend-mine').textContent = reverse ? t('あなた（言ったとおりの向き）', 'You (in the order you said it)') : t('あなた（お手本の時間に合わせて）', 'You (aligned to the model’s timing)');
+    $('line-hills').textContent = reverse ? t('下の山は逆再生の音の大きさ', 'The hills below show the reversed sound’s loudness') : t('下の山はお手本の声の大きさ', 'The hills below show the model’s loudness');
     $('line-seconds').textContent = t(`${line.refSeconds.toFixed(1)} 秒`, `${line.refSeconds.toFixed(1)} s`);
   }
 
@@ -1065,7 +1118,7 @@ function paint(): void {
   const list = $('advice');
   list.replaceChildren();
   const tips: { text: string; why?: string }[] = [];
-  for (const tip of (line?.tips ?? []).slice(0, 2)) tips.push({ text: tip.text });
+  for (const tip of (line?.tips ?? []).slice(0, 2)) tips.push({ text: reverse ? flipPlace(tip.text) : tip.text });
   // 逆再生チャレンジ（セリフで比べた時）は声の質を点に入れないので、声の質の直し方も出さない
   for (const tip of reverse && line ? [] : adviceFor(diffs, 3))
     tips.push({
@@ -1097,7 +1150,7 @@ function paint(): void {
   });
 
   // 飾り（共有カード・声紋）は最後に。古いブラウザーで描けなくても、点数と直し方は出す
-  decor(() => share.update({ kind: 'mimic', features: mine, model: { name: tgName, features: tg.features }, score, word: scoreWord(score), line: !!line }));
+  decor(() => share.update({ kind: 'mimic', features: mine, model: { name: tgName, features: tg.features }, score, word: scoreWord(score), line: !!line, reverse }));
   decor(() =>
     mountShapes($('shapes'), $('shape-guide'), [
       { who: t('お手本', 'Model'), ...(tgName ? { sub: tgName } : {}), f: tg.features },
@@ -1115,18 +1168,57 @@ function decor(f: () => void): void {
 }
 
 /* ---- キーボード（配信向け） ---- */
+/**
+ * マウス・指で押してフォーカスが移った物（キーボードで来た物と分ける）。Chrome などはマウスで押した物にもフォーカスを残すので、
+ * 遊び方や「▶ お手本を聞く」を押した後の Space が、効かない・別の物を押すことがあった。
+ * （:focus-visible では分けられない。キーを押した時点で、マウスで押した物も :focus-visible になる）
+ */
+let pointerFocus: EventTarget | null = null;
+/** Esc で設定の板を閉じて、札に戻したフォーカス */
+let escFocus: EventTarget | null = null;
+// 押した所と時刻を覚え、その直後（1 秒以内）に、押した所か、それを含む物へ移ったフォーカスを「押して来た物」とする。
+// 指（タッチ）では pointerup の後に focusin が来るので、押している間かどうかでは分けられない
+let pressedAt = -Infinity;
+let pressed: Node | null = null;
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    pressedAt = performance.now();
+    pressed = e.target as Node;
+  },
+  true,
+);
+document.addEventListener('focusin', (e) => {
+  const tg = e.target as Node;
+  pointerFocus = pressed && performance.now() - pressedAt < 1000 && (tg === pressed || tg.contains(pressed)) ? tg : null;
+  if (tg !== escFocus) escFocus = null;
+});
+/**
+ * Space・Enter を、フォーカスのある物に任せるか（任せる時は、ここでは何もしない）。ボタン・リンク・要約は、キーボードで来た時だけ任せる。
+ * Esc で板を閉じて札に戻った時の Space はゲームの Space にする（板は Enter で開く）。Tab で札に来た時の Space は、板を開く。
+ * checkbox（配信向け）の Space は任せる。radio の Space はゲームの Space（矢印キーは、そのまま radio に）
+ */
+function leaveToTarget(tg: HTMLElement, key: string): boolean {
+  if (tg instanceof HTMLInputElement) return tg.type === 'checkbox' && key === ' ';
+  if (!/^(BUTTON|A|SUMMARY)$/.test(tg.tagName)) return false;
+  if (key === ' ' && tg === escFocus && !setBox.open) return false;
+  return tg !== pointerFocus;
+}
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   const tg = e.target as HTMLElement | null;
-  if (tg && (tg.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName))) return;
-  // ボタンや要約にいる時の Space・Enter は、その物を押す（ここでは何もしない）
-  if ((e.key === ' ' || e.key === 'Enter') && tg && /^(BUTTON|A|SUMMARY)$/.test(tg.tagName)) return;
+  // 文字を打つ所・選ぶ所では何もしない（radio・checkbox は文字を打たないので、ここで扱う）
+  if (tg && (tg.isContentEditable || /^(TEXTAREA|SELECT)$/.test(tg.tagName) || (tg instanceof HTMLInputElement && tg.type !== 'radio' && tg.type !== 'checkbox'))) return;
+  if ((e.key === ' ' || e.key === 'Enter') && tg && leaveToTarget(tg, e.key)) return;
   const key = e.key.toLowerCase();
   if (key === ' ') {
     e.preventDefault();
-    if (refState === 'listening') refFinish();
-    else if (mimState === 'listening') mimFinish();
-    else if (isBusy(refState) || isBusy(mimState)) return;
+    // 「録り終えた」「話し終えた」がまだ押せない間（音が来る前・録り始めて 1 秒まで）は、何もしない
+    if (refState === 'listening') {
+      if (!ref.done.disabled) refFinish();
+    } else if (mimState === 'listening') {
+      if (!mim.done.disabled) mimFinish();
+    } else if (isBusy(refState) || isBusy(mimState)) return;
     else if (!model) void refListen();
     else void mimStart();
   } else if (key === 'p') togglePlay('model');
@@ -1134,8 +1226,8 @@ document.addEventListener('keydown', (e) => {
   else if (key === 'm' && shown?.clip) togglePlay(mode === 'reverse' ? 'mine-rev' : 'mine');
   else if (key === 'escape') {
     if (playback.playing) playback.stop();
-    else if (refState === 'listening' || refState === 'asking') refCancel();
-    else if (mimState === 'listening' || mimState === 'asking') mimCancel();
+    else if (refState === 'listening' || refState === 'asking' || refState === 'cleaning') refCancel();
+    else if (mimState === 'listening' || mimState === 'asking' || mimState === 'cleaning') mimCancel();
   }
 });
 

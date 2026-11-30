@@ -52,7 +52,7 @@ export interface VoiceFile {
   windows: VoiceWindow[];
 }
 
-/** data/profiles.json の 1 つの声（tools/build-voices.ts が作る）。data/user-profiles.json（tools/intake.ts）も同じ形 */
+/** data/profiles.json の 1 つの声（tools/build-voices.ts が作る）。data/generated/user-profiles.json（tools/intake.ts）も同じ形 */
 export interface ProfileEntry {
   id: string;
   version: string;

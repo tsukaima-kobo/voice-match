@@ -1,5 +1,7 @@
 // スプレッドシートを読む（tools/sheets.ts）: 読めないタブは空の一覧にせず、誤りで止める（通信は試験の中の作り物）
+import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openSheet } from '../tools/sheets.ts';
 
@@ -57,5 +59,25 @@ describe('スプレッドシートを読む', () => {
       expect(err?.message).not.toMatch(/SECRET|MIIE|private|BEGIN|client_email/);
     }
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('取り込みの設定（tools/intake.ts --sheet）', () => {
+  // 鍵か SHEET_ID の片方だけの時は、シートを読む前に止まる（通信もファイルの書き込みもしない所で終わる）
+  const run = (env: Record<string, string>) => spawnSync(process.execPath, [join(import.meta.dirname, '..', 'tools', 'intake.ts'), '--sheet'], { env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf8' });
+  it('GOOGLE_SA_KEY と SHEET_ID の片方だけの時は、誤りで止める（黙って登録の声 0 人・削除の一覧なしで公開しない）', () => {
+    for (const [env, missing] of [
+      [{ GOOGLE_SA_KEY: '{"dummy":1}' }, 'SHEET_ID'],
+      [{ SHEET_ID: 'sheet-id' }, 'GOOGLE_SA_KEY'],
+    ] as const) {
+      const r = run(env);
+      expect(r.status, missing).toBe(1);
+      expect(r.stderr).toContain(`::error::${missing} がありません`);
+    }
+  });
+  it('両方とも無い時（登録を始める前）は、今までどおり登録の声なしで進む', () => {
+    const r = run({});
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('まだ設定されていません');
   });
 });

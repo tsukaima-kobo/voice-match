@@ -1,10 +1,11 @@
 // サイトの外へのリンクと、共有の設定。ここ 1 か所だけを書き換える。
 // - 本番か検証用か: GitHub Actions が VITE_REPO にリポジトリの名前を入れる。本番のリポジトリ（PRODUCTION.repo）で作った時だけ本番になり、
-//   公開の住所・スターの導線・削除のお願いの Issue の行き先が本番の物になる。検証用は検索に出さない（vite.config.ts）。
-// - url: 公開の住所（X の投稿・OGP に入れる）。VITE_SITE_URL があれば、住所だけそれにする。
+//   スターの導線を出し、検索に出す。検証用（手元・フォークも）はスターの導線を出さず、検索に出さない（vite.config.ts）。
+// - url: 公開の住所（X の投稿・OGP に入れる）。VITE_SITE_URL があれば、住所だけそれにする。無ければ本番の住所
+//   （検証用のリポジトリは非公開にしたので、検証用の住所はもう開けない）。
 // - maker: 作った人（使い魔工房）のリンク。https:// で始まる物だけが出る。新しいタブで開く。
 // - github: GitHub のリポジトリ（"owner/name"）。空の時は、スターの導線を一つも出さない（検証用では空）。
-// - removal: 削除のお願いの窓口（Google フォーム・メール・GitHub の Issue）。
+// - removal: 削除のお願いの窓口（Google フォーム・メール・GitHub の Issue）。どれも運営の窓口なので、検証用でも本番の物にする。
 export type MakerLinkId = 'x' | 'youtube' | 'note' | 'zenn' | 'qiita';
 
 type Env = Record<string, string | undefined>;
@@ -13,14 +14,16 @@ const env: Env = (import.meta as { env?: Env }).env ?? (globalThis as { process?
 
 /** 本番のリポジトリと公開の住所 */
 export const PRODUCTION = { repo: 'tsukaima-kobo/voice-match', url: 'https://voice-match.com/' } as const;
-/** 検証用のリポジトリと公開の住所 */
-export const DEV = { repo: 'tsukaima-kobo/voice-match-dev', url: 'https://tsukaima-kobo.github.io/voice-match-dev/' } as const;
+/** 検証用のリポジトリ（非公開。tools/voices-release.ts の置き先にだけ使う） */
+export const DEV = { repo: 'tsukaima-kobo/voice-match-dev' } as const;
 
-/** どちらのサイトを作るか（VITE_REPO が本番のリポジトリの時だけ本番。GitHub のリポジトリの名前と同じく、大文字・小文字は区別しない） */
+/**
+ * どちらのサイトを作るか（VITE_REPO が本番のリポジトリの時だけ本番。GitHub のリポジトリの名前と同じく、大文字・小文字は区別しない）。
+ * 住所は VITE_SITE_URL か本番の住所。削除のお願いの Issue は、いつも本番のリポジトリ（公開で、removal.yml がある）。
+ */
 export function siteFor(e: Env): { production: boolean; url: string; github: string; issues: string } {
   const production = (e.VITE_REPO ?? '').trim().toLowerCase() === PRODUCTION.repo.toLowerCase();
-  const base = production ? PRODUCTION : DEV;
-  return { production, url: e.VITE_SITE_URL || base.url, github: production ? PRODUCTION.repo : '', issues: base.repo };
+  return { production, url: e.VITE_SITE_URL || PRODUCTION.url, github: production ? PRODUCTION.repo : '', issues: PRODUCTION.repo };
 }
 const TARGET = siteFor(env);
 
@@ -43,7 +46,7 @@ export const SITE = {
   },
   /** 本番では本番のリポジトリ、検証用では空（スターの導線を出さない） */
   github: TARGET.github,
-  /** 削除のお願いの窓口（しくみと約束の 07）。issues は Issue を立てるリポジトリ（本番では本番、検証用では検証用） */
+  /** 削除のお願いの窓口（しくみと約束の 07）。issues は Issue を立てるリポジトリ（検証用でも本番のリポジトリ） */
   removal: {
     form: 'https://docs.google.com/forms/d/e/1FAIpQLSeWtH6Ymeb1bNpSxf8iAe3JI5Qiq_AIDF3TuZgJM35KxaJoJg/viewform',
     email: 'contact@voice-match.com',

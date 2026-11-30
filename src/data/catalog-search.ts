@@ -2,7 +2,7 @@
 // 探す言葉は、全角と半角・大文字と小文字・ひらがなとカタカナ・空白と「・」の違いを気にしない。
 import type { CatalogEntry } from './types.ts';
 import { maskOf } from './kinds.ts';
-import { nameOf } from './names.ts';
+import { groupEnOf, nameOf } from './names.ts';
 import { lang as pageLang, type Lang } from '../i18n.ts';
 
 /** 探すための形（全角半角・大文字小文字・ひらがなカタカナ・空白や記号の違いをそろえる） */
@@ -23,13 +23,14 @@ export function filterCatalog(entries: readonly CatalogEntry[], query: string, k
   return entries.filter((e) => {
     if (kindMask && (maskOf(e.kinds ?? []) & kindMask) === 0) return false;
     if (!words.length) return true;
-    const hay = searchKey([e.name, e.nameEn, e.group, e.groupEn].filter(Boolean).join(' '));
+    // 所属の英語の名前でも探せる（個人勢は Independent でも）
+    const hay = searchKey([e.name, e.nameEn, e.group, groupEnOf(e)].filter(Boolean).join(' '));
     return words.every((w) => hay.includes(w));
   });
 }
 
 /**
- * 所属ごとに分ける。人の多い所属から（同じ数なら所属の名前順）。所属の無い声は最後。中は名前順。groupEn は、その所属の英語の名前（誰かにあれば）。
+ * 所属ごとに分ける。人の多い所属から（同じ数なら所属の名前順）。所属の無い声は最後。中は名前順。groupEn は、その所属の英語の名前（誰かにあれば。個人勢は Independent）。
  * 名前順は、その言葉のページに出す名前で並べる（英語のページでは英語名。無い人は日本語の名前）
  */
 export function groupByAffiliation(entries: readonly CatalogEntry[], l: Lang = pageLang): { group: string | null; groupEn?: string; entries: CatalogEntry[] }[] {
@@ -44,7 +45,7 @@ export function groupByAffiliation(entries: readonly CatalogEntry[], l: Lang = p
   const shownGroup = (g: { group: string | null; groupEn?: string }) => (l === 'en' && g.groupEn) || g.group || '';
   return [...by]
     .map(([group, list]) => {
-      const groupEn = list.find((e) => e.groupEn)?.groupEn;
+      const groupEn = groupEnOf({ group: group ?? undefined, groupEn: list.find((e) => e.groupEn)?.groupEn });
       return { group, ...(group && groupEn ? { groupEn } : {}), entries: list.sort((a, b) => cmp(nameOf(a, l), nameOf(b, l)) || cmp(a.id, b.id)) };
     })
     .sort((a, b) => (a.group === null ? 1 : 0) - (b.group === null ? 1 : 0) || b.entries.length - a.entries.length || cmp(shownGroup(a), shownGroup(b)));

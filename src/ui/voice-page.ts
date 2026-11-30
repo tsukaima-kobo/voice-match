@@ -17,10 +17,10 @@ import { FEATURE_BY_KEY, FEATURES, FEW_SECONDS, formatFeature, LONG_SECONDS, ONE
 import { CERTAINTY_WORDS, certaintyOf, combineTakes, type Combined, type Take } from '../voice/takes.ts';
 import { el, itemRow, renderGroups } from './items.ts';
 import { closeness, closenessWord, farScale, rank } from '../match/match.ts';
-import { ENTRY_BY_ID, MODEL, PROFILES, voicesReady } from '../data/load.ts';
+import { ENTRY_BY_ID, MODEL, PROFILES, voicesProblem, voicesReady } from '../data/load.ts';
 import { mountLang, onLang, t } from '../i18n.ts';
 import { KIND_BY_ID, KINDS, kindLabel } from '../data/kinds.ts';
-import { clearMine, loadMine } from '../data/mine.ts';
+import { clearMine, hasMine, loadMine } from '../data/mine.ts';
 import type { CatalogEntry } from '../data/types.ts';
 import { groupOf, nameOf } from '../data/names.ts';
 import { mountFooter, mountGithubLink, mountShare } from './share.ts';
@@ -53,8 +53,13 @@ const fill = $('fill');
 const secEl = $('sec');
 const wave = createWave($<HTMLCanvasElement>('wave'));
 const result = $('result');
+// 声の玉は、index.html では測る所より後に置く（見える場所は CSS の grid-area で決まる）。前に置くと、パソコンの幅で録りはじめて
+// 測る所が伸びた時、真ん中寄せの玉が下へ動き、ブラウザーが玉に合わせてページを 500px ほど動かして、ボタンが画面の外へ出た
 const orb = createOrb($('orb'));
-/** 録っている間の解析パネル（見せるためだけ。数字は measure.ts） */
+/**
+ * 録っている間の解析パネル（見せるためだけ。数字は measure.ts）。画面より高いことがあるので、index.html ではボタンと案内の下に置く
+ * （「話しはじめる」を押した所に「話し終えた」「やめる」が出て、録りはじめても画面の外へ押し出されないように）
+ */
 const live = createLiveAnalysis($('live'));
 /** 結果のシェア（X など） */
 const share = mountShare($('share'));
@@ -77,6 +82,8 @@ let state: State = 'idle';
 let statusMsg: Msg = () => '';
 let statusBad = false;
 let mic: Mic | null = null;
+/** マイクを開くたびに増やす（「やめる」でも増やす）。許可を待つ間にやめた・押し直した時、前の要求の結果（開いた・失敗した）を使わない */
+let micToken = 0;
 let chunks: Float32Array[] = [];
 let got = 0;
 let raf = 0;
@@ -166,12 +173,13 @@ function dropSound() {
   wave.clear();
 }
 async function start() {
+  const my = ++micToken;
   dropSound();
   live.reset();
   show('asking', M('マイクの許可を待っています…', 'Waiting for microphone permission…'));
   try {
     const onChunk = (x: Float32Array) => {
-      if (state !== 'listening') return;
+      if (my !== micToken || state !== 'listening') return;
       chunks.push(x);
       got += x.length;
       wave.push(x, m.rate);
@@ -179,8 +187,8 @@ async function start() {
       live.push(x, m.rate);
     };
     const m = await openMic(onChunk, micEnded, mics.get());
-    if (state !== 'asking') {
-      // 許可を待つ間に取り消された
+    if (my !== micToken || state !== 'asking') {
+      // 許可を待つ間に取り消された（または、押し直した後の要求が先に通った）
       m.stop();
       return;
     }
@@ -195,6 +203,8 @@ async function start() {
     );
     raf = requestAnimationFrame(tick);
   } catch (e) {
+    // 取り消した後・押し直した後に、前の要求が失敗した時は、今の画面とマイクをそのままにする（失敗したマイクは listen.ts が閉じている）
+    if (my !== micToken || state !== 'asking') return;
     stopMic();
     if ((e as { name?: string } | null)?.name === 'MicGoneError') mics.reset();
     show('failed', () => micErrorText(e), true);
@@ -228,8 +238,8 @@ async function finish() {
   show('done', n > 1 ? M(`${n} 回分をまとめて、絞り込みました。結果は下にあります。`, `Narrowed down using ${n} takes. The result is below.`) : M('測りました。結果は下にあります。', 'Measured. The result is below.'));
   result.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 }
-/** マイクが外れた時（抜いた・ほかのアプリに取られたなど）: それまでの声で測る。ほとんど録れていなければ、外れたことを伝える */
-function micEnded() {
+/** マイクが外れた時（抜いた・ほかのアプリに取られたなど）や、電話などで音の処理を止められた時（e が AudioInterruptedError）: それまでの声で測る。ほとんど録れていなければ、止まったわけを伝える */
+function micEnded(e?: Error) {
   if (state !== 'listening' || !mic) return;
   if (got / mic.rate >= DONE_AFTER) {
     void finish();
@@ -238,9 +248,10 @@ function micEnded() {
   stopMic();
   dropSound();
   const had = takes.length > 0;
-  show('failed', () => t('マイクが外れたので止めました。つなぎ直して、もう一度押してください。', 'The microphone went away, so this stopped. Plug it back in and press again.') + (had ? t('（前までの結果はそのままです）', ' (Your earlier result is kept.)') : ''), true);
+  show('failed', () => (e?.name === 'AudioInterruptedError' ? micErrorText(e) : t('マイクが外れたので止めました。つなぎ直して、もう一度押してください。', 'The microphone went away, so this stopped. Plug it back in and press again.')) + (had ? t('（前までの結果はそのままです）', ' (Your earlier result is kept.)') : ''), true);
 }
 function cancel() {
+  micToken++;
   stopMic();
   dropSound();
   show(takes.length ? 'done' : 'idle', M('やめました。音は捨てました。', 'Stopped. The sound was thrown away.'));
@@ -327,6 +338,8 @@ void voicesReady.then(() => {
   ready = true;
   drawKindChips();
 });
+// 声のデータを読み込めなかった時の「読み直す」（今の回の数字は、ページと一緒に消える）
+$('voices-reload').addEventListener('click', () => location.reload());
 
 /* ---- じっくり測ったあなたの声（じっくり測るページで入れた時だけ。この端末のブラウザーにある数字。探す範囲に関わらず比べる） ---- */
 const MINE_ID = 'mine';
@@ -339,9 +352,22 @@ function entryOf(id: string): CatalogEntry {
   if (id === MINE_ID) return { id, name: t(`あなた（じっくり測った声・${mine?.date ?? ''}）`, `You (measured in depth, ${mine?.date ?? ''})`), links: { profile: './measure.html' } };
   return ENTRY_BY_ID.get(id)!;
 }
+/** 今の結果で、あなた（じっくり測った声）が上の 5 人の外にいる時の順位（探す範囲の中で。この端末の中だけで出し、どこにも送らない） */
+let mineRank: number | null = null;
 function drawMineNote() {
-  $('mine-in').hidden = !mine;
-  $('mine-in-text').textContent = t('じっくり測ったあなたの声も、比べる相手に入っています（この端末のブラウザーだけ）。', 'Your voice measured in depth is also among the voices compared (this browser only).');
+  // 前の測り方の数字など、読めない物が残っている時も「外す」を出す（消す手段を無くさない）
+  const stale = !mine && hasMine();
+  $('mine-in').hidden = !mine && !stale;
+  const kind = KINDS.find((k) => 1 << k.bit === kindFilter);
+  const at =
+    mine && mineRank !== null
+      ? kind
+        ? t(`今の結果では、あなた（じっくり測った声）は、${kindLabel(kind)}の中で ${mineRank} 位です。`, ` In this result, your voice measured in depth is No. ${mineRank} among ${kindLabel(kind)}.`)
+        : t(`今の結果では、あなた（じっくり測った声）は ${mineRank} 位です。`, ` In this result, your voice measured in depth is No. ${mineRank}.`)
+      : '';
+  $('mine-in-text').textContent = stale
+    ? t('じっくり測ったあなたの声は、前の測り方の数字なので、比べていません（この端末のブラウザーだけ）。', 'Your voice measured in depth was measured the old way, so it is not compared (this browser only).')
+    : t('じっくり測ったあなたの声も、比べる相手に入っています（この端末のブラウザーだけ）。', 'Your voice measured in depth is also among the voices compared (this browser only).') + at;
   $('mine-clear').textContent = t('外す', 'Remove');
 }
 /** 比べる相手が変わった時: 出している結果を、今の相手で並べ直す（矢印も、前の回を今の相手で並べた物と比べる） */
@@ -388,6 +414,7 @@ function draw() {
         ? t(`だいたいの結果です（これまで ${c.takes} 回・声 ${vs} 秒）。1 回で声を ${LONG_SECONDS} 秒以上（話して 15 秒ほど）話すと、速さと間も加わって、しっかりの結果になります。`, `A fair result (${c.takes} take${c.takes > 1 ? 's' : ''}, ${vs} s of voice so far). Talk for ${LONG_SECONDS} s of voice or more in one go (about 15 s of talking) to add tempo and pauses for a solid result.`)
         : t(`しっかりの結果です（これまで ${c.takes} 回・声 ${vs} 秒）。`, `A solid result (${c.takes} take${c.takes > 1 ? 's' : ''}, ${vs} s of voice so far).`);
   const top = renderMatches(f, before);
+  drawMineNote();
   renderMine(f);
   const missing: string[] = [];
   if (c.longest < FEW_SECONDS) missing.push(t(`抑揚・口の開きの幅などは、1 回で声を ${FEW_SECONDS} 秒以上話すと出ます`, `intonation, mouth-opening range and others appear after ${FEW_SECONDS} s of voice in one go`));
@@ -421,12 +448,21 @@ function decor(f: () => void) {
 function renderMatches(f: Features, before: string[]): { name: string; word: string; features: Features } | null {
   const list = $('matches');
   list.replaceChildren();
-  $('no-data').hidden = PROFILES.length > 0;
+  mineRank = null;
+  // 声のデータを読み込めなかった時は「準備中」ではなく、読み直しの案内を出す
+  const failed = voicesProblem === 'load';
+  $('no-data').hidden = PROFILES.length > 0 || failed;
+  $('voices-failed').hidden = !failed;
   if (!PROFILES.length) return null;
   const all = candidates();
   const byId = new Map(all.map((p) => [p.id, p]));
   const model = MODEL;
   const ranked = rank(model, f, all, 5);
+  // あなた（じっくり測った声）が上の 5 人の外なら、何位かを出す（全員を同じ順で並べて数える。同点の並びも一覧と同じ）
+  if (mine && !ranked.some((r) => r.id === MINE_ID)) {
+    const at = rank(model, f, all, all.length).findIndex((r) => r.id === MINE_ID);
+    if (at >= 0) mineRank = at + 1;
+  }
   // マイクや部屋のせいで、この声が全員からまとめて遠くなった分（選んだ大枠ではなく、サイトの声すべてで測る）
   const scale = farScale(model, f, PROFILES);
   ranked.forEach((r, at) => {

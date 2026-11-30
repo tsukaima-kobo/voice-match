@@ -1,6 +1,6 @@
 // 声の一覧のページ（voices.html）: サイトに入っている声を、所属ごとに並べる。名前・所属（英語の名前でも）で探す・大枠で絞る。
 // 出すのはサイトのデータにある物だけ（名前・英語名・所属・大枠・公式ページ）。英語のページでは、英語名があればそれを出し、その名前の順に並べる。探す言葉と大枠は URL（?q= ・?kind=）に入れて、そのまま共有できる。
-import { CATALOG, voicesReady } from '../data/load.ts';
+import { CATALOG, voicesProblem, voicesReady } from '../data/load.ts';
 import { filterCatalog, groupByAffiliation } from '../data/catalog-search.ts';
 import { KIND_BY_ID, KINDS, kindLabel, kindsOf, maskOf } from '../data/kinds.ts';
 import { el } from './items.ts';
@@ -75,7 +75,11 @@ function draw(): void {
     return;
   }
   if (!CATALOG.length) {
-    $('vl-count').textContent = t('まだ声が入っていません。', 'No voices yet.');
+    // 読み込めなかった時は「まだ入っていない」と言わず、読み直しを案内する
+    $('vl-count').textContent =
+      voicesProblem === 'load'
+        ? t('声のデータを読み込めませんでした。ページを読み直してください。', 'The voice data could not be loaded. Please reload the page.')
+        : t('まだ声が入っていません。', 'No voices yet.');
     box.replaceChildren();
     more.hidden = true;
     return;

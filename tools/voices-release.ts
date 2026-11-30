@@ -7,12 +7,18 @@
 //     （--sheet の代わりに、収集の書き出し --snapshot <snapshot.json> も使える）
 //     → data/generated/operator-voices.json を作る（手元の npx vite でも、この声が出る）。音は入らない。
 //       サイトで同じ名前として 1 人しか出ない人がいれば、最後に「注意」として名前を出す（この記録は手元だけ。サイトのビルドの記録には人数だけ）。
+//       削除の一覧 data/generated/removed-people.txt（消すお願いが来た人。1 行に 1 人、人物ID か名前。# から後は無視。コミットしない）があれば必ず読み、
+//       当たる人は --all でも --only でも入れない（記録には人数だけ）。一覧から消すと、次に作った時にその人が戻るので、一覧は消さない。
+//       今の所属の一覧 data/generated/current-affiliations.tsv（運営が調べた今の所属。1 行に 1 人、人物ID<タブ>今の所属<タブ>英語名。コミットしない）があれば読み、
+//       シートの所属より先に使う（シートの所属区分が「元VEE」のように前の所属で、現在所属が空の人など）。
 //   node tools/voices-release.ts upload --repo <owner/name> --yes
 //     → 作ったファイルを、--repo のリポジトリの Release に置き（Release が無ければ作る）、そのサイトを作り直す。gh（GitHub CLI）を使う。
 //       --repo は必ず書く（決まった物は無い。手元の gh の設定や GH_REPO で、思っていないリポジトリに置かないため）。
 //       書けるのは本番（tsukaima-kobo/voice-match）と検証用（tsukaima-kobo/voice-match-dev）だけ。
 //       公開になるので、運営が決めてから。--yes が無い時は、置く物と置き先を見せるだけで何もしない。
 //       声が 0 人のファイルは置かない（サイトの運営が測った声が黙って 0 人になるため）。
+//       削除の一覧に当たる声が入っているファイルも置かない（一覧に足す前に make で作った物）。Release のファイルには人物ID が無いので、
+//       make が使った一覧（data/generated/operator-voices.removed.txt）と今の一覧を比べ、make の後に足した行があれば止める。
 // 知らないオプションがあれば、何もしないで止まる。
 // 出す人の一覧: 1 行に 1 人の人物ID。# から後は無視。手順は docs/voices-release.md。
 import { execFileSync } from 'node:child_process';
@@ -20,7 +26,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MEASURE_VERSION } from '../src/voice/measure.ts';
 import type { OperatorVoices } from '../src/data/types.ts';
-import { buildOperatorVoices, parseIdList, releaseProblem, snapshotFromSheet, type Snapshot } from './operator-voices-lib.ts';
+import { buildOperatorVoices, parseCurrentList, parseIdList, releaseProblem, removedMatcher, snapshotFromSheet, type Snapshot } from './operator-voices-lib.ts';
 import { KINDS, parseKinds } from '../src/data/kinds.ts';
 import { fromOperatorVoices, mergeVoices } from '../src/data/sources.ts';
 import { readXlsx } from './xlsx.ts';
@@ -29,6 +35,13 @@ import { DEV, PRODUCTION } from '../src/site-config.ts';
 export const RELEASE_TAG = 'voices-data';
 const root = join(import.meta.dirname, '..');
 const out = join(root, 'data', 'generated', 'operator-voices.json');
+/** 削除の一覧（消すお願いが来た人。コミットしない。make も upload も、あれば必ず読む） */
+const REMOVED_FILE = join(root, 'data', 'generated', 'removed-people.txt');
+/** 運営が調べた今の所属（コミットしない。make があれば読む） */
+const CURRENT_FILE = join(root, 'data', 'generated', 'current-affiliations.tsv');
+/** make が使った削除の一覧（upload で、今の一覧と比べる。コミットしない） */
+const APPLIED_FILE = join(root, 'data', 'generated', 'operator-voices.removed.txt');
+const readRemoved = (): string[] | null => (existsSync(REMOVED_FILE) ? [...parseIdList(readFileSync(REMOVED_FILE, 'utf8'))] : null);
 const args = process.argv.slice(2);
 const opt = (flag: string) => {
   const i = args.indexOf(flag);
@@ -77,10 +90,15 @@ if (args[0] === 'make') {
     console.error(`--kind の大枠が読めません: ${kind.unknown.join('・') || kindText}（使える物: ${KINDS.map((k) => k.ja).join('・')}）`);
     process.exit(2);
   }
-  const { file, notes, warnings } = buildOperatorVoices(snap, { measureVersion: MEASURE_VERSION, only, defaultKinds: kind.mask });
+  const removed = readRemoved();
+  console.log(removed ? `削除の一覧（data/generated/removed-people.txt）: ${removed.length} 行` : '削除の一覧（data/generated/removed-people.txt）はありません');
+  const current = existsSync(CURRENT_FILE) ? parseCurrentList(readFileSync(CURRENT_FILE, 'utf8')) : undefined;
+  console.log(current ? `今の所属の一覧（data/generated/current-affiliations.tsv）: ${current.size} 人` : '今の所属の一覧（data/generated/current-affiliations.tsv）はありません');
+  const { file, notes, warnings } = buildOperatorVoices(snap, { measureVersion: MEASURE_VERSION, only, defaultKinds: kind.mask, removed: removed ?? [], current });
   for (const n of notes) console.log(n);
   mkdirSync(join(root, 'data', 'generated'), { recursive: true });
   writeFileSync(out, JSON.stringify(file, null, 1) + '\n');
+  writeFileSync(APPLIED_FILE, (removed ?? []).map((r) => r + '\n').join(''));
   const byKind = KINDS.map((k) => [k.ja, file.voices.filter((v) => v.kinds?.includes(k.id)).length] as const).filter(([, n]) => n > 0);
   const none = file.voices.filter((v) => !v.kinds?.length).length;
   console.log(`data/generated/operator-voices.json: ${file.voices.length} 人（測り方の版 ${file.measureVersion}。使った窓の中でいちばん古い版）。大枠: ${byKind.map(([k, n]) => `${k} ${n}`).join('・') || 'なし'}${none ? `・大枠なし ${none}` : ''}`);
@@ -102,6 +120,20 @@ if (args[0] === 'make') {
   const problem = releaseProblem(file, MEASURE_VERSION);
   if (problem) {
     console.error(`置きません: ${problem}`);
+    process.exit(2);
+  }
+  const removedNow = readRemoved() ?? [];
+  // 人物ID で書いた行は、ファイルの声には当てられない（人物ID が無い）。make が使った一覧に無い行があれば止める
+  const applied = new Set(existsSync(APPLIED_FILE) ? parseIdList(readFileSync(APPLIED_FILE, 'utf8')) : []);
+  const notApplied = removedNow.filter((r) => !applied.has(r)).length;
+  if (notApplied) {
+    console.error(`置きません: 削除の一覧（data/generated/removed-people.txt）の ${notApplied} 行が、このファイルを作った時の一覧にありません。make で作り直してください。`);
+    process.exit(2);
+  }
+  const isRemoved = removedMatcher(removedNow);
+  const hit = file.voices.filter((v) => isRemoved(v)).length;
+  if (hit) {
+    console.error(`置きません: 削除の一覧（data/generated/removed-people.txt）に当たる声が ${hit} 人入っています。make で作り直してください。`);
     process.exit(2);
   }
   if (!args.includes('--yes')) {

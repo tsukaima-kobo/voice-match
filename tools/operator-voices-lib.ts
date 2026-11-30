@@ -8,7 +8,8 @@
 // 大枠（VTuber・歌手など）は、シートの「大枠」の列（無ければ make の --kind）から。
 // 英語の名前は、シートの「英語名」「所属の英語名」の列（任意。公式の英語の書き方）から。
 // 同じ人の行がいくつかある時は、項目ごとに、空でない最初の値を使う（名前・所属・公式ページ・大枠・英語名のどれも）。
-// 所属: 所属区分が集めた時の分け方（地域・言語・名簿・未確認）や、録った時の所属の時、現在所属が「…を卒業済み」の時は出さない。所属区分ID ごとに書き方を 1 つにそろえる（affiliation）。
+// 所属: 所属区分が集めた時の分け方（地域・言語・名簿・未確認・調査）や、録った時の所属の時、現在所属が「…を卒業済み」の時は出さない。所属区分ID ごとに書き方を 1 つにそろえる（affiliation）。
+// 削除の一覧（消すお願いが来た人。人物ID か名前）に当たる人は入れない（removed。記録には人数だけ）。
 // 所属の英語名は、画面に出す所属（affiliation でそろえた物）ごとに 1 つにそろえる（groupEnByGroup）。
 // 書き出すのは名前（あれば英語名も）・所属・大枠・公式ページ・数字だけ（Release は公開なので、人物ID や窓の数は手元の記録だけに出す）。
 import { FEATURE_BY_KEY, FEATURE_KEYS, formatFeature, type Features } from '../src/voice/features.ts';
@@ -72,8 +73,13 @@ export interface SheetWindow {
 
 /**
  * defaultKinds: 「大枠」が書いていない人に付ける大枠（src/data/kinds.ts の印の束。0 なら付けない＝「すべて」の中でだけ出る）。
+ * removed: 削除の一覧（1 つに 1 人、人物ID か名前。removedMatcher）。当たる人は --all でも --only でも入れない。
+ * current: 運営が調べた今の所属（人物ID → 所属と英語名。parseCurrentList）。シートの所属区分・現在所属より先に使う。所属が空なら所属を出さない。
  */
-export function buildOperatorVoices(snap: Snapshot, o: { measureVersion: string; only: ReadonlySet<string> | null; defaultKinds?: number }): BuildResult {
+export function buildOperatorVoices(
+  snap: Snapshot,
+  o: { measureVersion: string; only: ReadonlySet<string> | null; defaultKinds?: number; removed?: Iterable<string>; current?: ReadonlyMap<string, CurrentAffiliation> },
+): BuildResult {
   const versions = snap.summary?.measureVersions ?? [];
   if (!versions.length || !versions.every((v) => readableVersion(v, o.measureVersion))) throw new Error(`測り方の版が合いません（データ: ${versions.join('・') || '書いていない'}、今のサイト: ${o.measureVersion}）`);
   const people = new Map<string, Snapshot['peoples'][number]>();
@@ -88,12 +94,20 @@ export function buildOperatorVoices(snap: Snapshot, o: { measureVersion: string;
   const notes: string[] = [];
   const labels = groupLabelsById(people.values());
   if (o.only) for (const id of o.only) if (!people.has(id)) notes.push(`${id}: データに無い人物ID です`);
+  for (const id of o.current?.keys() ?? []) if (!people.has(id)) notes.push(`${id}: 今の所属の一覧にあるが、データに無い人物ID です`);
   const picked: { id: string; name: string; nameEn: string; group: string; groupEn: string; exact: boolean; kinds: string[]; link: string; features: Features }[] = [];
   /** 使った窓の測り方の版（窓に版が無い時は、データ全体の版） */
   const used = new Set<string>();
+  const isRemoved = removedMatcher(o.removed ?? []);
+  /** 削除の一覧に当たって入れなかった人の数（記録には名前を出さない） */
+  let removedCount = 0;
   for (const id of [...people.keys()].sort()) {
     if (o.only && !o.only.has(id)) continue;
     const p = people.get(id)!;
+    if (isRemoved(p)) {
+      removedCount++;
+      continue;
+    }
     const { all, kept } = windows.get(id) ?? { all: [], kept: [] };
     const videos = new Set(kept.map((w) => w.video)).size;
     const note = `${id}: 窓 ${all.length} → 使う ${kept.length}（高さが外れる ${all.length - kept.length}）、動画 ${videos} 本`;
@@ -111,23 +125,29 @@ export function buildOperatorVoices(snap: Snapshot, o: { measureVersion: string;
       notes.push(`${note} → 公式ページの URL が無いか、使えない形なので入れません`);
       continue;
     }
-    const group = affiliation(p.currentAffiliation, p.groupName, p.groupId ? labels.get(p.groupId) : undefined);
+    const over = o.current?.get(id);
+    const group = over ? currentOf(over.group) : affiliation(p.currentAffiliation, kindOf(p), p.groupId ? labels.get(p.groupId) : undefined);
     const parsed = parseKinds(p.kinds ?? '');
     const kinds = idsOf(parsed.mask || (o.defaultKinds ?? 0));
     // exact: 所属を「現在所属」のまま出す人（「ホロライブ4期生」→「ホロライブ」のように、そろえた人ではない）
-    const cur = currentOf(p.currentAffiliation);
-    const extra = [group && group !== (p.currentAffiliation ?? '').trim() ? `所属「${group}」` : '', LEFT.test(cur) ? `所属を出しません（現在所属「${cur}」）` : '', parsed.unknown.length ? `大枠の読めない言葉「${parsed.unknown.join('・')}」` : '', kinds.length ? '' : '大枠なし'].filter(Boolean);
+    const cur = over ? group : currentOf(p.currentAffiliation);
+    const why = over ? `今の所属の一覧から: ${group ? `所属「${group}」` : '所属なし'}` : LEFT.test(cur) || FORMER.test(cur) ? `所属を出しません（現在所属「${cur}」）` : '';
+    const extra = [!over && group && group !== (p.currentAffiliation ?? '').trim() ? `所属「${group}」` : '', why, parsed.unknown.length ? `大枠の読めない言葉「${parsed.unknown.join('・')}」` : '', kinds.length ? '' : '大枠なし'].filter(Boolean);
     notes.push(extra.length ? `${note}、${extra.join('、')}` : note);
     for (const w of kept) used.add(w.version ?? oldestVersion(versions, o.measureVersion));
-    picked.push({ id, name: p.name.trim(), nameEn: (p.nameEn ?? '').trim(), group, groupEn: group ? (p.groupEn ?? '').trim() : '', exact: !cur || cur === group, kinds, link, features: medianFeatures(kept) });
+    // 所属の英語名: 今の所属の一覧から決めた人は、その一覧の物だけ（シートの物は前の所属の英語名のことがある）
+    const groupEn = !group ? '' : over ? (over.groupEn ?? '').trim() : (p.groupEn ?? '').trim();
+    picked.push({ id, name: p.name.trim(), nameEn: (p.nameEn ?? '').trim(), group, groupEn, exact: !cur || cur === group, kinds, link, features: medianFeatures(kept) });
   }
   // 所属区分のうち、所属として出さなかった物（集めた時の分け方・録った時の所属など）。シートを直す時の手がかり（手元の記録だけ）
   const hidden = new Map<string, number>();
   for (const v of picked) {
-    const k = (people.get(v.id)!.groupName ?? '').trim();
-    if (k && !v.group && !groupLabel(k)) hidden.set(k, (hidden.get(k) ?? 0) + 1);
+    const p = people.get(v.id)!;
+    const k = (p.groupName ?? '').trim();
+    if (k && !v.group && !groupLabel(kindOf(p))) hidden.set(k, (hidden.get(k) ?? 0) + 1);
   }
   if (hidden.size) notes.push(`所属として出さない所属区分（所属が空になる人）: ${[...hidden].sort((a, b) => b[1] - a[1]).map(([k, n]) => `「${k}」${n} 人`).join('・')}`);
+  if (o.removed) notes.push(`削除の一覧に当たる人: ${removedCount} 人（入れません）`);
   // 所属の英語名は、所属ごとに 1 つにそろえる（書いていない人にも、同じ所属なら同じ物が付く。サイトでも所属ごとに 1 つ）
   const groupEn = groupEnByGroup(picked.filter((v) => v.groupEn));
   for (const [group, { chosen, others }] of groupEn) if (others.length) notes.push(`所属「${group}」の英語名は「${chosen}」にそろえます（ほかに ${others.map((x) => `「${x}」`).join('')}）`);
@@ -196,10 +216,32 @@ const notesOf = (s: string) => (s.match(/[（(][^（）()]*[）)]/g) ?? []).join
 
 /**
  * 所属ではない物: 集めた時の分け方（「国際VTuber」「台湾VTuber」などの地域、「インドネシア語・本人公式配信」などの言語と出典、
- * 「VOTUAS公式名簿」などの名簿、「Affiliation unverified」「所属未確認」など、「VTuber 10k調査」「VTuber 10K DJ」などの調査とその組の名前）と、
+ * 「VOTUAS公式名簿」などの名簿、「Affiliation unverified」「所属未確認」など、「VTuber 10k調査」「VTuber 1万人以上」「VTuber 10K DJ」などの調査とその組の名前）と、
  * 調べた時のメモ（「unverified; …」）。
  */
-const NOT_AFFILIATION = /unverified|未確認|vtubers?$|本人公式配信|公式名簿|語圏|affiliation claim|^vtuber\s*10k\b/i;
+const NOT_AFFILIATION = /unverified|未確認|vtubers?$|本人公式配信|公式名簿|語圏|affiliation claim|^vtuber\s*(10k\b|1万)/i;
+
+/** 集めた時の調査とその組の所属区分ID（「vtuber-10k」「vtuber-10k-dj」など）。所属区分の書き方が変わっても、所属として出さない */
+const SURVEY_GROUP_ID = /^vtuber-10k(-|$)/i;
+
+/** 所属として見る所属区分（所属区分ID が調査の物は空） */
+const kindOf = (p: { groupId?: string | null; groupName?: string | null }): string => (SURVEY_GROUP_ID.test((p.groupId ?? '').trim()) ? '' : (p.groupName ?? ''));
+
+/**
+ * 削除の一覧（消すお願いが来た人）に当たるか。一覧は 1 つに 1 人、人物ID か名前。
+ * 名前は nameKey でそろえて、氏名・英語名と比べる（サイトの削除の一覧 src/data/sources.ts の mergeVoices と同じ見方）。
+ */
+export function removedMatcher(entries: Iterable<string>): (p: { personId?: string; name: string; nameEn?: string | null }) => boolean {
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  for (const e of entries) {
+    const s = e.trim();
+    if (!s) continue;
+    ids.add(s);
+    if (nameKey(s)) names.add(nameKey(s));
+  }
+  return (p) => (p.personId !== undefined && ids.has(p.personId)) || voiceKeys({ name: p.name ?? '', nameEn: p.nameEn ?? undefined }).some((k) => names.has(k));
+}
 
 /** 所属区分のメモが、今の所属と言えないと書いている（録った時の所属・確かめていない・前の所属） */
 const NOT_CURRENT_NOTE = /recording-time|unverified|未確認|旧所属|former|当時/i;
@@ -209,9 +251,12 @@ export function groupLabel(kind: string | null | undefined): string {
   const s = kind ?? '';
   if (NOT_CURRENT_NOTE.test(notesOf(s))) return '';
   const k = stripNote(s);
-  // 「HOLOSTARS English 卒業生」のように、離れた所属と書いてある物も出さない（LEFT は下の現在所属と同じ）
-  return NOT_AFFILIATION.test(k) || LEFT.test(k) ? '' : k;
+  // 「HOLOSTARS English 卒業生」「元VEE」「旧PRISM Project」のように、離れた所属と書いてある物も出さない（LEFT・FORMER は下の現在所属と同じ）
+  return NOT_AFFILIATION.test(k) || LEFT.test(k) || FORMER.test(k) ? '' : k;
 }
+
+/** 前の所属（「元VEE」「旧PRISM Project」「元ホロライブ2期生」）。今の所属ではないので出さない（今の所属は、運営が調べて current に書く） */
+const FORMER = /^(元|旧)(?=\S)/;
 
 /** 個人で活動している人（「個人」「個人勢」「Independent」で始まる。集めた時の言葉の分け方が前に付いた「日本語個人勢」も） */
 const INDEPENDENT = /^([^\s・]+語)?(個人|independent\b)/i;
@@ -234,7 +279,7 @@ export function groupLabelsById(people: Iterable<{ personId: string; groupId?: s
   const by = new Map<string, Map<string, number>>();
   for (const p of [...people].sort((a, b) => (a.personId < b.personId ? -1 : a.personId > b.personId ? 1 : 0))) {
     const id = (p.groupId ?? '').trim();
-    const label = groupLabel(p.groupName);
+    const label = groupLabel(kindOf(p));
     if (!id || !label) continue;
     const n = by.get(id) ?? by.set(id, new Map()).get(id)!;
     n.set(label, (n.get(label) ?? 0) + 1);
@@ -258,7 +303,7 @@ export function groupLabelsById(people: Iterable<{ personId: string; groupId?: s
  */
 export function affiliation(current: string | null | undefined, kind: string | null | undefined, label?: string): string {
   const cur = currentOf(current);
-  if (LEFT.test(cur)) return '';
+  if (LEFT.test(cur) || FORMER.test(cur)) return '';
   const own = groupLabel(kind);
   const k = own ? label || own : '';
   if (!cur) return INDEPENDENT.test(k) ? '個人勢' : k;
@@ -282,6 +327,30 @@ const SHEET_DEFAULT_VERSION = '3.1.0';
 
 /** 窓が少ない人に足した 10 分を、収集が書くタブ */
 const EXTRA_TAB = '追加10分の測定値';
+
+/** 運営が調べた今の所属（所属が空なら、所属を出さない） */
+export interface CurrentAffiliation {
+  group: string;
+  groupEn?: string;
+}
+
+/**
+ * 今の所属の一覧（data/generated/current-affiliations.tsv。コミットしない）を読む。1 行に 1 人、「人物ID<タブ>今の所属<タブ>所属の英語名（任意）」。
+ * 所属が「なし」か空なら、所属を出さない（活動を終えた人など）。「個人勢」「Independent」は個人勢。# から後と空の行は無視。
+ * 同じ人物ID が 2 回ある・タブの無い行は誤り（黙って片方を使わない）。
+ */
+export function parseCurrentList(text: string): Map<string, CurrentAffiliation> {
+  const out = new Map<string, CurrentAffiliation>();
+  text.split(/\r?\n/).forEach((line, i) => {
+    const s = line.replace(/#.*$/, '').trimEnd();
+    if (!s.trim()) return;
+    const [id, group = '', groupEn = ''] = s.split('\t').map((x) => x.trim());
+    if (!id || !s.includes('\t')) throw new Error(`今の所属の一覧の ${i + 1} 行目: 「人物ID<タブ>今の所属」の形ではありません`);
+    if (out.has(id)) throw new Error(`今の所属の一覧の ${i + 1} 行目: 人物ID「${id}」が 2 回あります`);
+    out.set(id, { group: group === 'なし' ? '' : group, ...(groupEn ? { groupEn } : {}) });
+  });
+  return out;
+}
 
 /** 出す人の一覧（1 行 1 人の人物ID。# から後と空の行は無視） */
 export function parseIdList(text: string): Set<string> {

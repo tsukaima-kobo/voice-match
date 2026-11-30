@@ -7,11 +7,14 @@ describe('外へのリンク', () => {
     expect(makerLinks({ x: 'https://x.com/a', youtube: 'http://youtube.com/b', note: null, zenn: 'javascript:alert(1)', qiita: 'https://qiita.com/c' }).map((l) => l.id)).toEqual(['x', 'qiita']);
     expect(makerLinks().map((l) => l.name)).toEqual(['X', 'YouTube', 'note', 'Zenn', 'Qiita']);
   });
-  it('本番のリポジトリで作った時だけ、本番の住所・スターの導線・本番の Issue。ほかは検証用（スターを出さない）', () => {
+  it('本番のリポジトリで作った時だけスターの導線を出す。ほかは検証用（スターを出さない）。住所と削除のお願いの Issue は、検証用でも本番の物', () => {
     expect(siteFor({ VITE_REPO: PRODUCTION.repo })).toEqual({ production: true, url: PRODUCTION.url, github: PRODUCTION.repo, issues: PRODUCTION.repo });
-    expect(siteFor({ VITE_REPO: DEV.repo })).toEqual({ production: false, url: DEV.url, github: '', issues: DEV.repo });
-    expect(siteFor({})).toEqual({ production: false, url: DEV.url, github: '', issues: DEV.repo });
+    // 検証用のリポジトリは非公開にした（住所も Issue も、ほかの人には開けない）
+    expect(siteFor({ VITE_REPO: DEV.repo })).toEqual({ production: false, url: PRODUCTION.url, github: '', issues: PRODUCTION.repo });
+    expect(siteFor({})).toEqual({ production: false, url: PRODUCTION.url, github: '', issues: PRODUCTION.repo });
+    expect(siteFor({ VITE_REPO: 'someone/voice-match' })).toEqual({ production: false, url: PRODUCTION.url, github: '', issues: PRODUCTION.repo });
     expect(siteFor({ VITE_REPO: PRODUCTION.repo, VITE_SITE_URL: 'https://example.com/' }).url).toBe('https://example.com/');
+    expect(siteFor({ VITE_REPO: 'someone/voice-match', VITE_SITE_URL: 'https://someone.github.io/voice-match/' }).url).toBe('https://someone.github.io/voice-match/');
     // GitHub のリポジトリの名前は、大文字・小文字を区別しない
     expect(siteFor({ VITE_REPO: 'Tsukaima-Kobo/Voice-Match' }).production).toBe(true);
     expect(siteFor({ VITE_REPO: 'tsukaima-kobo/voice-match-dev' }).production).toBe(false);

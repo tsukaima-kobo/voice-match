@@ -276,6 +276,8 @@ main > * { min-width: 0; }
 .meter .fill { height: 100%; width: 0; background: var(--grad); border-radius: 4px; box-shadow: 0 0 14px var(--a1); transition: width 0.25s linear; }
 .meter .sec { font-family: var(--f-num); font-variant-numeric: tabular-nums; color: var(--muted); font-size: 0.86em; min-width: 6.5em; text-align: right; }
 .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+/* 許可を待つ間・録っている間は、「話し終えた」「やめる」を画面の下の端に留める（解析パネルや、登録のページの説明で、画面の外へ押し出されないように。声真似は別の作り） */
+.stage:is([data-state="asking"], [data-state="listening"]):not(.game .stage) > .actions { position: sticky; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 3; }
 .status { color: var(--muted); min-height: 1.8em; font-size: 0.94em; }
 .status.bad { color: var(--warn); font-weight: 600; }
 .stage[data-state="listening"] .status::before, .stage[data-state="recording"] .status::before { content: ""; display: inline-block; width: 0.6em; height: 0.6em; margin-right: 0.55em; border-radius: 50%; background: var(--a1); box-shadow: 0 0 10px var(--a1); vertical-align: 0.05em; }
@@ -389,7 +391,8 @@ footer.site-foot .foot-links { display: flex; flex-wrap: wrap; gap: 6px 18px; ju
 .doc li::marker { color: var(--a1); }
 .promises { list-style: none; padding: 0 !important; display: grid !important; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px !important; }
 .promises li { padding: 16px 18px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--line); }
-.promises li strong { display: block; font-size: 1.05em; margin-bottom: 4px; }
+/* 項目の題（文の最初の strong）だけを見出しの形に。文の途中の強調（「このサイトから」など）は文の中のまま */
+.promises li > span > strong:first-child { display: block; font-size: 1.05em; margin-bottom: 4px; }
 .items-list { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px 28px !important; }
 .note-card { padding: 14px 18px; border-radius: var(--r); background: color-mix(in oklch, var(--a1) 9%, transparent); border: 1px solid color-mix(in oklch, var(--a1) 25%, transparent); display: grid; gap: 6px; }
 
@@ -403,7 +406,8 @@ footer.site-foot .foot-links { display: flex; flex-wrap: wrap; gap: 6px 18px; ju
 }
 /* ---- 声真似練習場（ゲームの画面） ----
    遊ぶ所は 1 つの枠（.game）。段階（data-phase: ref = お手本を録る・mim = 聞いて真似する・result = 点数）で中身を入れ替える。
-   今することの短い 1 行（.cue）は、字幕のように下に。点数の時は、ランクと、高さの線を重ねた図も。説明・設定・くわしい結果は、下の折りたたみ（.game-more）。 */
+   今することの短い 1 行（.cue）は、字幕のように下に。点数の時は、ランクと、高さの線を重ねた図も。説明・くわしい結果（と設定の説明）は、下の折りたたみ（.game-more）。
+   設定そのもの（マイク・ノイズカット・配信向け）は、上の帯の歯車（.hud-set）の板。 */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 main.game-page { padding-top: clamp(10px, 1.4vw, 20px); gap: clamp(32px, 4vw, 64px); }
 .game-wrap { display: grid; gap: var(--gap); align-items: start; min-width: 0; }
@@ -568,6 +572,8 @@ main.game-page { padding-top: clamp(10px, 1.4vw, 20px); gap: clamp(32px, 4vw, 64
 /* 設定: 札を押すと、下に板が開く */
 .hud-set { position: relative; justify-self: end; min-width: 0; max-width: 100%; }
 .hud-set > summary { display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 6px; border-radius: 999px; border: 1px solid var(--line-strong); background: oklch(0 0 0 / 0.3); font-size: 0.8em; font-weight: 700; cursor: pointer; list-style: none; min-width: 0; transition: border-color 0.2s, background-color 0.2s; }
+/* 札は列の幅まで（狭い時はマイクの名前を省略して縮める。はみ出すと、歯車が枠の外に出て押せなかった） */
+.hud-set > summary { max-width: 100%; }
 .hud-set > summary::-webkit-details-marker { display: none; }
 .hud-set > summary:hover, .hud-set[open] > summary { border-color: color-mix(in oklch, var(--a1) 70%, transparent); background: color-mix(in oklch, var(--a1) 12%, oklch(0 0 0 / 0.3)); }
 .hud-set > summary:focus-visible { outline: 3px solid var(--a2); outline-offset: 2px; }
@@ -580,6 +586,8 @@ main.game-page { padding-top: clamp(10px, 1.4vw, 20px); gap: clamp(32px, 4vw, 64
 .set-gear::before { content: ""; position: absolute; inset: 22%; background: #fff; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M3 7h11M19 7h2M3 17h4M12 17h9'/%3E%3Ccircle cx='16.5' cy='7' r='2.5'/%3E%3Ccircle cx='9.5' cy='17' r='2.5'/%3E%3C/svg%3E") center / contain no-repeat; }
 .set-panel { position: absolute; z-index: 30; top: calc(100% + 10px); right: 0; width: min(460px, calc(100vw - 64px)); display: grid; gap: 12px; padding: 16px 18px 18px; border-radius: 18px; border: 1px solid var(--line-strong); background: oklch(0.17 0.045 285 / 0.97); box-shadow: 0 28px 60px -20px #000, 0 0 0 1px oklch(0 0 0 / 0.4); text-align: left; font-size: 0.9em; }
 @media (prefers-reduced-motion: no-preference) { .hud-set[open] .set-panel { animation: rise 0.25s var(--ease-out) both; } }
+/* 閉じたらすぐ消す（details の閉じる動きの間、板は浮いているので縮まず、見えたまま押せた） */
+.hud-set:not([open]) .set-panel { display: none; }
 .set-label { margin: 0; font-weight: 800; }
 .set-hint { margin: -4px 0 4px; color: var(--muted); font-size: 0.86em; }
 .set-panel .clean-seg { justify-self: start; }
@@ -638,8 +646,9 @@ main.game-page { padding-top: clamp(10px, 1.4vw, 20px); gap: clamp(32px, 4vw, 64
 @keyframes best-in { from { opacity: 0; transform: skewX(-8deg) scale(1.6); } }
 .game .line-box { padding: 10px 14px 8px; border-radius: 16px; background: oklch(0 0 0 / 0.28); border: 1px solid var(--line); }
 .game .live { background: radial-gradient(120% 80% at 100% 0%, color-mix(in oklch, var(--a2) 18%, transparent), transparent 60%), oklch(0.08 0.03 285 / 0.75); }
-/* 幅が足りない時: 段階は 2 行目に。スマホ: 設定は丸いボタンだけ、枠は画面いっぱい */
-@media (max-width: 899px) {
+/* 幅が足りない時: 段階は 2 行目に。スマホ: 設定は丸いボタンだけ、枠は画面いっぱい
+   （1 行に 3 つ並べると、1179px 以下では遊び方の切り替えが 2 段に割れた。英語は 1179px まで、日本語は 1039px まで） */
+@media (max-width: 1179px) {
   .hud { grid-template-columns: minmax(0, 1fr) auto; }
   .hud .steps { grid-column: 1 / -1; grid-row: 2; }
 }
@@ -668,12 +677,15 @@ main.game-page { padding-top: clamp(10px, 1.4vw, 20px); gap: clamp(32px, 4vw, 64
 .rules dd { margin: 0 0 10px; }
 @media (min-width: 720px) { .rules { grid-template-columns: max-content minmax(0, 1fr); } .rules dd { margin: 0 0 6px; } }
 kbd { font-family: var(--f-num); font-size: 0.85em; padding: 0.1em 0.5em; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 6px; background: var(--surface-solid); margin-right: 0.4em; }
-/* 配信向けの表示: 下の説明を隠し、順番・点数を大きく */
-.stream-view .game-more, .stream-view .site-foot { display: none; }
+/* 配信向けの表示: 下の説明を隠し、順番・点数を大きく。パソコンの幅だけ（599px 以下では切り替えが隠れるので、覚えていても効かせない。
+   効かせると、狭い窓で、くわしい結果・遊び方・戻す切り替えが無くなった） */
+@media (min-width: 600px) {
+  .stream-view .game-more, .stream-view .site-foot { display: none; }
+  .stream-view .game .cue { font-size: clamp(1.3rem, 1.4vw + 0.95rem, 2.2rem); }
+  .stream-view .score { font-size: clamp(4.4rem, 7vw + 1.6rem, 8.4rem); }
+  .stream-view .game .gauge { width: clamp(240px, 28vw, 400px); }
+}
 .game .cue.flow { position: static; }
-.stream-view .game .cue { font-size: clamp(1.3rem, 1.4vw + 0.95rem, 2.2rem); }
-.stream-view .score { font-size: clamp(4.4rem, 7vw + 1.6rem, 8.4rem); }
-.stream-view .game .gauge { width: clamp(240px, 28vw, 400px); }
 .step-head { display: flex; align-items: center; gap: 14px; }
 .step-head h2 { font-size: clamp(1.2rem, 0.8vw + 1rem, 1.7rem); font-weight: 800; }
 .step-no { display: inline-grid; place-items: center; width: 2.2em; height: 2.2em; flex: none; border-radius: 50%; background: var(--grad-btn); color: var(--on-btn); font-family: var(--f-num); font-weight: 800; box-shadow: var(--glow); }
@@ -829,7 +841,8 @@ a.button-link { display: inline-block; padding: 0.55em 1.2em; }
   .shape-row { grid-template-columns: minmax(0, 2.3fr) minmax(290px, 1fr); align-items: start; }
   .shape-row .shape-guide { grid-template-columns: 1fr; position: sticky; top: 96px; }
 }
-.shape-fig { margin: 0; display: grid; gap: 4px; justify-items: center; align-content: start; }
+/* 縦に並べるのは flex で（grid の真ん中寄せだと、幅 1100px 未満では、録っている間に毎フレーム重いレイアウトが走り、画面がほぼ止まった） */
+.shape-fig { margin: 0; display: flex; flex-direction: column; gap: 4px; align-items: center; }
 .vp-stage { position: relative; width: min(100%, 820px); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in oklch, var(--a2) 14%, transparent), color-mix(in oklch, var(--a2) 4%, transparent) 70%, transparent); }
 .vp-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .vp-stage .shape-canvas { position: static; }

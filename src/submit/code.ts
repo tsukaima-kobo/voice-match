@@ -137,23 +137,33 @@ function objectEnd(s: string): number {
   return -1;
 }
 
-/** 送る内容を読む（前後の文字は無視。後ろに一言を書き足した物・2 回貼った物も、最初の 1 つを読む）。形が違えば null */
+/** 送る内容の鍵（ページが作る物だけ） */
+const SUBMISSION_KEYS: readonly string[] = ['v', 'm', 'n', 'g', 'k', 'l', 'q', 'f', 'ok'];
+const QUALITY_KEYS: readonly string[] = ['vs', 'gt', 'snr'];
+
+/**
+ * 送る内容を読む（前後の文字は無視。後ろに一言を書き足した物・2 回貼った物も、最初の 1 つを読む）。形が違えば null。
+ * ページが作る形（JSON.stringify のまま）でない物は読まない: 同じ鍵を 2 回書いた物（JSON.parse は後ろの値を取るので、
+ * dots が読む名前・リンクと、取り込みが使う名前・リンクが変わる）・\u で書いた文字・余分な空白・知らない鍵の入った物。
+ */
 export function decodeSubmission(text: string): Submission | null {
   const at = text.indexOf(CODE_PREFIX);
   if (at < 0) return null;
   const rest = text.slice(at + CODE_PREFIX.length).trimStart();
   const end = objectEnd(rest);
   if (end < 0) return null;
+  const body = rest.slice(0, end);
   let raw: unknown;
   try {
-    raw = JSON.parse(rest.slice(0, end));
+    raw = JSON.parse(body);
   } catch {
     return null;
   }
-  if (typeof raw !== 'object' || raw === null) return null;
+  if (typeof raw !== 'object' || raw === null || JSON.stringify(raw) !== body) return null;
   const o = raw as Record<string, unknown>;
   const q = o.q as Record<string, unknown> | undefined;
   const ok =
+    Object.keys(o).every((k) => SUBMISSION_KEYS.includes(k)) &&
     o.v === 1 &&
     typeof o.m === 'string' &&
     typeof o.n === 'string' &&
@@ -162,6 +172,7 @@ export function decodeSubmission(text: string): Submission | null {
     typeof o.l === 'string' &&
     typeof q === 'object' &&
     q !== null &&
+    Object.keys(q).every((k) => QUALITY_KEYS.includes(k)) &&
     typeof q.vs === 'number' &&
     typeof q.gt === 'number' &&
     typeof q.snr === 'number' &&
@@ -193,6 +204,41 @@ export function nameKey(name: string): string {
     .toLowerCase()
     .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60))
     .replace(/[\s・･、。,.\-_~〜!！?？'"“”‘’()（）[\]［］【】「」『』]/g, '');
+}
+
+/**
+ * 削除の一覧・禁止の言葉と比べる時だけの、もっとゆるい形（nameKey から、さらに記号・絵文字を除く。「ば☆か」→「ばか」、「なまえ♪」→「なまえ」）。
+ * 長音「ー」は残す（除くと「バーカー」まで「ばか」に当たる）。同じ名前の見分けと登録の ID は nameKey のまま（変えると ID が変わる）。
+ */
+export function looseKey(name: string): string {
+  return nameKey(name).replace(/[\p{P}\p{S}\p{Me}]/gu, '');
+}
+
+/** 名前の頭か終わりに付く飾り（削除の一覧と比べる時だけ外す）。looseKey の形（チャンネル → ちゃんねる） */
+const DECORATIONS: readonly string[] = ['ch', 'channel', 'ちゃんねる', '公式', 'official'];
+
+/** 飾りを外した形（空白や記号で分かれた飾りの語と、ほかの字にくっついた頭の「公式」・終わりの「公式」「チャンネル」「Ch」など） */
+function withoutDecorations(part: string): string {
+  return part
+    .normalize('NFKC')
+    .split(/[\s\p{P}\p{S}]+/u)
+    .map(looseKey)
+    .filter((w) => w && !DECORATIONS.includes(w))
+    .join('')
+    .replace(/^(?:公式|official)(?=.)/u, '')
+    .replace(/(.)(?:公式|ちゃんねる)$/u, '$1')
+    .replace(/([^a-z0-9])(?:ch|channel|official)$/u, '$1');
+}
+
+/**
+ * 削除の一覧と比べる形（空と、飾りだけの形は入れない）: nameKey・looseKey と、「@」より前を「/」「|」「｜」で分けた部分ごとの looseKey。
+ * どれも飾り（ch・channel・チャンネル・公式・official）を外した形も足す（「なまえ Ch.」「【公式】なまえ」「なまえ / Namae」「なまえ@新人VTuber」も「なまえ」の形を持つ）。
+ * 「@」の後ろ（所属など）は分けて見ない（「ほかのひと@新人VTuber」が「けしたひと@新人VTuber」に当たらないように）。
+ */
+export function removalKeys(name: string): string[] {
+  const head = name.normalize('NFKC').split('@')[0]!;
+  const parts = [name, head, ...head.split(/[/|]/)];
+  return [...new Set([nameKey(name), ...parts.flatMap((p) => [looseKey(p), withoutDecorations(p)])])].filter((k) => k && !DECORATIONS.includes(k));
 }
 
 export function featuresOf(s: Submission): Features {
@@ -250,7 +296,8 @@ export function checkLink(link: string): string | null {
   } catch {
     return t('公式ページの URL の形になっていません。', 'This is not a URL of a page.');
   }
-  if (u.protocol !== 'https:') return t('URL は https:// で始まる物にしてください。', 'The URL must start with https://.');
+  // 「https:example.com」「https:/example.com」も new URL では読めるが、サイトの上では voice-match.com の中への相対のリンクになる（壊れたリンク）
+  if (u.protocol !== 'https:' || !/^https:\/\//i.test(link.trim())) return t('URL は https:// で始まる物にしてください。', 'The URL must start with https://.');
   if (u.username || u.password) return t('URL にユーザー名やパスワードを入れないでください。', 'Do not put a user name or password in the URL.');
   const host = u.hostname.toLowerCase();
   // 最後に点の付いた住所（bit.ly. など）は、同じ所へ行くのに、短縮 URL や localhost の見分けを抜けるので断る

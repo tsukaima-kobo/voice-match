@@ -259,7 +259,7 @@ async function refListen(kind: 'mic' | 'tab'): Promise<void> {
   refTake.drop();
   showRef('asking', kind === 'mic' ? M('マイクの許可を待っています…', 'Waiting for microphone permission…') : M('共有するタブを選んでください…', 'Choose the tab to share…'));
   try {
-    const m = kind === 'mic' ? await openMic(refTake.onChunk, () => refEnded('mic'), mics.get()) : await openTabAudio(refTake.onChunk, () => refEnded('tab'));
+    const m = kind === 'mic' ? await openMic(refTake.onChunk, (e) => refEnded('mic', e), mics.get()) : await openTabAudio(refTake.onChunk, (e) => refEnded('tab', e));
     if (my !== refToken || refState !== 'asking') {
       m.stop();
       return;
@@ -350,8 +350,8 @@ function refCancel(): void {
   refStop();
   showRef('idle', M('やめました。音は捨てました。', 'Stopped. The sound was thrown away.'));
 }
-/** マイクが外れた・タブの共有が止まった時: 聞かせ終えられる長さがあれば、そこまでで測る。無ければ止めて、そのことを伝える */
-function refEnded(kind: 'mic' | 'tab'): void {
+/** マイクが外れた・タブの共有が止まった・電話などで音の処理を止められた時（e が AudioInterruptedError）: 聞かせ終えられる長さがあれば、そこまでで測る。無ければ止めて、そのことを伝える */
+function refEnded(kind: 'mic' | 'tab', e?: Error): void {
   if (refState !== 'listening') return;
   if (refTake.seconds >= REF_DONE_AFTER) {
     refFinish();
@@ -360,7 +360,9 @@ function refEnded(kind: 'mic' | 'tab'): void {
   refStop();
   showRef(
     'failed',
-    kind === 'mic'
+    e?.name === 'AudioInterruptedError'
+      ? () => micErrorText(e)
+      : kind === 'mic'
       ? M('マイクが外れたので止めました。つなぎ直して、もう一度押してください。', 'The microphone went away, so this stopped. Plug it back in and press again.')
       : M('タブの共有が止まったので止めました。もう一度押して、声のタブを選んでください。', 'Sharing the tab stopped, so this stopped. Press again and choose the tab with the voice.'),
     true,

@@ -1,16 +1,18 @@
 # サイトのビルドと公開。main に push した時と、毎日 6:00（日本時間）に動く。
-# 本番か検証用かは、リポジトリの名前（VITE_REPO）で決まる（src/site-config.ts の siteFor。大文字・小文字は区別しない）。本番の時だけ、本番の住所・スターの導線・検索に出す。
+# 本番か検証用かは、リポジトリの名前（VITE_REPO）で決まる（src/site-config.ts の siteFor。大文字・小文字は区別しない）。本番の時だけ、スターの導線を出し、検索に出す。
 # 置き場所: 本番のサイトで、Secrets に CLOUDFLARE_API_TOKEN と CLOUDFLARE_ACCOUNT_ID がある時だけ Cloudflare Pages（voice-match.com）、ほかは GitHub Pages。
 # 検証用のリポジトリに Cloudflare の鍵があっても、Cloudflare には送らない（検索に出さない検証用のサイトで、本番の住所を上書きしないため）。
-# 公開の住所（OGP・共有カード・X の投稿に入る）を変えたい時だけ、Variables の VITE_SITE_URL に入れる。
+# 公開の住所（OGP・共有カード・X の投稿に入る）を変えたい時だけ、Variables の VITE_SITE_URL に入れる（無ければ本番の住所。フォークで公開する時は自分の住所を入れる）。
 # 声の登録は Google スプレッドシートだけに置く（運営だけが見られる）。サイトを作る時に tools/intake.ts がシートを読み、
 # 出すと決まった声だけを data/generated/ に作ってページに入れる。リポジトリには書き込まない（履歴に残さない）。
 # シートを読めなかった時は、そこで止める（その日は公開せず、前のページのまま）。「削除」「禁止の言葉」のタブを読めない時も止める。鍵は Secrets にだけ置く。
 # 取り込みは dots の判定（毎日 5:00）が終わった後の時刻に動かす。「削除」のタブの名前は、運営が測った声・拡張機能で測った声にも当てる（data/generated/removed-names.json。公開しない）。
 # 運営が測った声は、GitHub の Release「voices-data」の operator-voices.json から取ってくる（tools/voices-release.ts が置く。コミットしない）。
-# その測り方の版が今のサイトと違う時は止める（黙って 0 人で公開しない）。
+# その測り方の版が今のサイトと違う時は止める（黙って 0 人で公開しない）。本番のサイトで Release が無い時も止める（検証用・フォークは 0 人のまま続ける）。
 # 本番のサイトなのに検証用の印（noindex, nofollow）のあるページができた時・検証用のサイトなのに印の無いページができた時も、公開せずに止める。
 # 本番でも検索に出さないページ（じっくり測る）の印は noindex だけなので、検証用の印とは見分けられる（vite.config.ts の HIDDEN）。
+# CSP（外へ送らない・外の物を読まない印）の無いページができた時も止める。
+# 型の確かめ（npm run typecheck）は、サイトの部品だけでなく、道具（tools）・拡張機能（collector/src）・試験も見る。どれかに型の誤りがあれば、公開も止める。
 name: site
 
 on:
@@ -63,6 +65,7 @@ jobs:
           echo "production=$production" >> "$GITHUB_OUTPUT"
           echo "cloudflare=$cloudflare" >> "$GITHUB_OUTPUT"
           echo "サイト: $([ "$production" = "true" ] && echo 本番 || echo 検証用)・置き場所: $([ "$cloudflare" = "true" ] && echo 'Cloudflare Pages' || echo 'GitHub Pages')"
+      - run: npm run typecheck
       - run: npm test
       - name: 声の登録を取り込む（スプレッドシートから。ログには件数だけ）
         env:
@@ -72,10 +75,11 @@ jobs:
           BLOCK_RANGE: ${{ vars.BLOCK_RANGE }}
           NG_RANGE: ${{ vars.NG_RANGE }}
         run: node tools/intake.ts --sheet
-      - name: 運営が測った声（Release「voices-data」から。無ければ入れない。測り方の版が違えば止める）
+      - name: 運営が測った声（Release「voices-data」から。無ければ入れない。ただし本番のサイトで無ければ止める。測り方の版が違えば止める）
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          PRODUCTION: ${{ steps.where.outputs.production }}
         run: |
           mkdir -p data/generated
           # Release があるかは名前で 1 つだけ見る（無い時の gh は「release not found」。ほかの誤りは、黙って 0 人にせず止める）
@@ -92,7 +96,11 @@ jobs:
               });
             "
           elif grep -qi 'not found' <<< "$err"; then
-            echo 'Release voices-data が無いので、運営が測った声は入れません'
+            if [ "$PRODUCTION" = "true" ]; then
+              echo "::error::本番のサイト（${GITHUB_REPOSITORY}）なのに、Release voices-data がありません。このままでは近い声が 1 人も出ないページになるので止めます。tools/voices-release.ts で置き直してください。"
+              exit 1
+            fi
+            echo 'Release voices-data が無いので、運営が測った声は入れません（検証用のサイト）'
           else
             echo "::error::Release voices-data があるか確かめられませんでした: $err"
             exit 1
@@ -111,6 +119,14 @@ jobs:
       - run: npm run build
         env:
           VITE_SITE_URL: ${{ vars.VITE_SITE_URL }}
+      - name: 全部のページに CSP（外へ送らない・外の物を読まない印）があるかを確かめる
+        run: |
+          missing=$(grep -L 'http-equiv="Content-Security-Policy"' dist/*.html || true)
+          if [ -n "$missing" ]; then
+            echo "::error::CSP の無いページがあります: $(echo $missing)。vite.config.ts の csp を確かめてください。公開しません。"
+            exit 1
+          fi
+          echo "全部のページ（$(ls dist/*.html | wc -l | tr -d ' ') 個）に CSP があります"
       - name: 本番のサイトは検証用の印（noindex, nofollow）が無いか、検証用のサイトは全部のページに印があるかを確かめる
         env:
           PRODUCTION: ${{ steps.where.outputs.production }}
